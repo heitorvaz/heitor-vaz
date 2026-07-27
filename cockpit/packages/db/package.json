@@ -1,0 +1,33 @@
+{
+  "name": "@cockpit/db",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./schema": "./src/schema/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "db:generate": "dotenv -e ../../.env -- drizzle-kit generate",
+    "db:migrate": "dotenv -e ../../.env -- tsx src/scripts/migrate.ts",
+    "db:seed": "dotenv -e ../../.env -- tsx src/scripts/seed.ts",
+    "db:drop": "dotenv -e ../../.env -- tsx src/scripts/drop.ts",
+    "db:reset": "pnpm run db:drop && pnpm run db:migrate && pnpm run db:seed",
+    "db:studio": "dotenv -e ../../.env -- drizzle-kit studio"
+  },
+  "dependencies": {
+    "@cockpit/core": "workspace:*",
+    "drizzle-orm": "^0.44.6",
+    "postgres": "^3.4.7"
+  },
+  "devDependencies": {
+    "@cockpit/tsconfig": "workspace:*",
+    "drizzle-kit": "^0.31.5",
+    "tsx": "^4.20.6",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.4"
+  }
+}
