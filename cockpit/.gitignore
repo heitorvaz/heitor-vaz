@@ -21,3 +21,6 @@ pnpm-debug.log*
 !.vscode/extensions.json
 
 *.tsbuildinfo
+
+# Snapshot do Redis, caso alguem rode redis-server dentro do repo
+dump.rdb
