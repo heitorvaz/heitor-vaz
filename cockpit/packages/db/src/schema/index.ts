@@ -1,12 +1,13 @@
 /**
  * Schema Drizzle.
  *
- * PR 1 entrega apenas infraestrutura, entao nao ha nenhuma tabela de dominio aqui
- * ainda. Tenancy, telemetria e governanca entram a partir do PR 3, cada tabela com
- * `tenant_id` e RLS ativada (CLAUDE.md secao 4, regras 1 e 2).
- *
- * Quando as tabelas chegarem, elas sao exportadas por este barrel para que o
- * drizzle-kit as enxergue.
+ * Toda tabela com `tenant_id` tem RLS ativada, sem excecao (CLAUDE.md secao 4, regra
+ * 2). As politicas e as funcoes de apoio vivem na migration
+ * `0002_tenancy_rls`, porque RLS, trigger e funcao nao sao expressaveis no schema do
+ * Drizzle.
  */
 
-export {};
+export * from './enums';
+export * from './tenancy';
+export * from './agents';
+export * from './audit';

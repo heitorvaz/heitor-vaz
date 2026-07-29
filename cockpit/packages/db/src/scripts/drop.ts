@@ -22,9 +22,11 @@ const sql = createConnection({ max: 1 });
 
 try {
   await sql.unsafe('DROP SCHEMA IF EXISTS drizzle CASCADE');
+  // `app` guarda as funcoes de apoio da RLS, criadas na migration 0002.
+  await sql.unsafe('DROP SCHEMA IF EXISTS app CASCADE');
   await sql.unsafe('DROP SCHEMA public CASCADE');
   await sql.unsafe('CREATE SCHEMA public');
-  console.log(`Schema public recriado em "${host}".`);
+  console.log(`Schemas public e app recriados em "${host}".`);
 } finally {
   await sql.end();
 }

@@ -110,12 +110,39 @@ Os pacotes internos são consumidos direto do TypeScript, sem etapa de build pr�
 
 ## Estado atual
 
-PR 1 do backlog, só infraestrutura. Não existe nenhuma tabela de domínio nem nenhuma tela de produto ainda:
+PRs 1, 2 e 3 do backlog concluídos.
 
-- `packages/db` tem o Drizzle configurado e uma única migration, que habilita `pgcrypto` e `citext`. As tabelas de tenancy chegam no PR 3
+- `packages/core`: evento canônico, normalizer genérico HTTP, motor de preços e RBAC. Domínio puro, com um teste que falha se alguém importar framework ali dentro
+- `packages/db`: tenancy completa com RLS ativada e forçada, `TenantContext`, repositórios e o gatilho de `max_admins`
+- `apps/web`: login por magic link do Supabase Auth, retorno do convite e banner de impersonation. As telas de produto começam no PR 7
 - `apps/ingest` responde apenas em `/health`. O `POST /v1/ingest/events` é o PR 4
 - `apps/worker` conecta na fila sem nenhum handler registrado. O pipeline é o PR 5
-- `apps/web` tem uma página placeholder e o tRPC de pé com um único procedure de health. As telas começam no PR 7
+
+### Contas do seed
+
+`pnpm db:seed` cria um tenant `acme` com três contas, suficientes para exercitar a regra de visibilidade:
+
+| Conta               | Papel  | O que enxerga                 |
+| ------------------- | ------ | ----------------------------- |
+| `admin@acme.test`   | admin  | os dois agentes               |
+| `member@acme.test`  | member | apenas `sdr-inbound`          |
+| `staff@startu.test` | staff  | cross-tenant, pode impersonar |
+
+### Testes de integração
+
+Os testes de RLS em `packages/db` rodam contra o Postgres de verdade, porque não existe forma honesta de provar isolamento sem banco. Suba a infra e migre antes:
+
+```bash
+pnpm infra:up && pnpm db:reset && pnpm test
+```
+
+Sem banco de pé a suíte é pulada com aviso explícito no terminal, nunca silenciosamente.
+
+### Autenticação
+
+O login usa Supabase Auth por magic link. Preencha `NEXT_PUBLIC_SUPABASE_URL` e `NEXT_PUBLIC_SUPABASE_ANON_KEY` no `.env`. Sem esses valores a aplicação sobe normalmente e a tela de login diz o que falta, em vez de fingir que funciona.
+
+O `users.id` do nosso banco é o mesmo id do Supabase Auth. É isso que faz `request.jwt.claims->>'sub'`, que é o que `auth.uid()` lê, casar com as políticas de RLS.
 
 ## Convenções
 

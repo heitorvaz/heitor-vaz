@@ -6,6 +6,7 @@
  */
 
 export * from './brand';
+export * from './rbac/index';
 export * from './money';
 export * from './event/schema';
 export * from './normalize/index';
