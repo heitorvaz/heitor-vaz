@@ -24,3 +24,18 @@ export {
   stopImpersonation,
 } from './repositories/impersonation';
 export type { StartImpersonationInput } from './repositories/impersonation';
+export {
+  INGEST_DB_ROLE,
+  createIngestKey,
+  findIngestKeyByPrefix,
+  recordEvents,
+  touchIngestKey,
+  upsertAgents,
+  withServiceRole,
+} from './repositories/ingest';
+export type {
+  DiscoveredAgent,
+  IngestKeyRow,
+  RecordEventInput,
+  RecordedEvent,
+} from './repositories/ingest';

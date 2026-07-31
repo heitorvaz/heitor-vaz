@@ -11,3 +11,4 @@ export * from './enums';
 export * from './tenancy';
 export * from './agents';
 export * from './audit';
+export * from './ingest';

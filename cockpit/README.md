@@ -110,13 +110,33 @@ Os pacotes internos são consumidos direto do TypeScript, sem etapa de build pr�
 
 ## Estado atual
 
-PRs 1, 2 e 3 do backlog concluídos.
+PRs 1 a 4 do backlog concluídos.
 
 - `packages/core`: evento canônico, normalizer genérico HTTP, motor de preços e RBAC. Domínio puro, com um teste que falha se alguém importar framework ali dentro
 - `packages/db`: tenancy completa com RLS ativada e forçada, `TenantContext`, repositórios e o gatilho de `max_admins`
+- `apps/ingest`: `POST /v1/ingest/events` com chave Argon2, HMAC com janela de replay, idempotência, rate limit, auto-provisionamento e OpenAPI em `/openapi.json`
 - `apps/web`: login por magic link do Supabase Auth, retorno do convite e banner de impersonation. As telas de produto começam no PR 7
-- `apps/ingest` responde apenas em `/health`. O `POST /v1/ingest/events` é o PR 4
 - `apps/worker` conecta na fila sem nenhum handler registrado. O pipeline é o PR 5
+
+### Enviando um evento
+
+A chave é mostrada uma única vez, na criação. A assinatura cobre `${timestamp}.${corpo}`:
+
+```bash
+BODY='{"event_id":"evt_1","type":"run.finished","ts":"2026-07-27T14:03:11.220Z",
+       "agent":{"key":"sdr-inbound","platform":"n8n"},"run":{"id":"exec_1","status":"success"}}'
+TS=$(date +%s000)
+SIG=$(printf '%s.%s' "$TS" "$BODY" | openssl dgst -sha256 -hmac "$HMAC_SECRET" -hex | cut -d' ' -f2)
+
+curl -X POST http://localhost:3001/v1/ingest/events \
+  -H "Authorization: Bearer $INGEST_KEY" \
+  -H "X-Cockpit-Timestamp: $TS" \
+  -H "X-Cockpit-Signature: $SIG" \
+  -H 'Content-Type: application/json' \
+  -d "$BODY"
+```
+
+O segredo de HMAC é derivado da própria chave por HKDF, então não há um segundo segredo para guardar. Ver a nota no PR 4 abaixo.
 
 ### Contas do seed
 

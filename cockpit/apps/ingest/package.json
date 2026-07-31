@@ -8,13 +8,19 @@
     "build": "tsup src/index.ts --format esm --target node22 --clean",
     "start": "node dist/index.js",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
-    "test:watch": "vitest"
+    "test": "dotenv -e ../../.env -- vitest run",
+    "test:watch": "dotenv -e ../../.env -- vitest"
   },
   "dependencies": {
     "@cockpit/core": "workspace:*",
+    "@cockpit/db": "workspace:*",
     "@hono/node-server": "^1.19.5",
+    "@hono/zod-openapi": "^0.19.10",
+    "@node-rs/argon2": "^2.0.2",
+    "bullmq": "^5.81.2",
     "hono": "^4.9.11",
+    "ioredis": "^5.11.1",
+    "postgres": "^3.4.9",
     "zod": "^3.25.76"
   },
   "devDependencies": {

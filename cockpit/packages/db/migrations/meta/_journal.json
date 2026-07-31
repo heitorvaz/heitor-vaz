@@ -22,6 +22,27 @@
       "when": 1785331886839,
       "tag": "0002_tenancy_rls",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1785506380123,
+      "tag": "0003_ingest_keys_and_events",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1785506388429,
+      "tag": "0004_ingest_rls",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1785507158921,
+      "tag": "0005_audit_purge_path",
+      "breakpoints": true
     }
   ]
 }

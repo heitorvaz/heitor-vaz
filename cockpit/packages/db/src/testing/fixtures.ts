@@ -27,6 +27,8 @@ export async function createUser(
     VALUES (${id}, ${email}, ${options.name ?? null}, ${options.isStartuStaff ?? false})
   `;
 
+  createdUsers.add(id);
+
   return { id, email };
 }
 
@@ -41,6 +43,8 @@ export async function createTenant(
     INSERT INTO tenants (id, slug, name, max_admins)
     VALUES (${id}, ${slug}, ${options.name ?? slug}, ${options.maxAdmins ?? 1})
   `;
+
+  createdTenants.add(id);
 
   return { id, slug };
 }
@@ -143,11 +147,40 @@ export function contextFor(input: {
   };
 }
 
-/** Limpa tudo entre suites, respeitando a ordem das chaves estrangeiras. */
-export async function truncateAll(sql: Sql): Promise<void> {
-  await sql.unsafe(`
-    TRUNCATE audit_log, agent_access, agents, connections,
-             team_members, teams, memberships, tenants, users
-    RESTART IDENTITY CASCADE
-  `);
+/**
+ * Ids criados por esta suite.
+ *
+ * A limpeza e escopada de proposito. Um TRUNCATE global apagaria o que outra suite
+ * criou, e as suites de integracao dos varios pacotes rodam em paralelo contra o mesmo
+ * banco. Todas as asercoes aqui ja sao por tenant, entao nada depende de banco vazio.
+ */
+const createdTenants = new Set<string>();
+const createdUsers = new Set<string>();
+
+/**
+ * Apaga apenas o que esta suite criou. O cascade cuida das tabelas filhas.
+ *
+ * O expurgo do `audit_log` assume `cockpit_maintenance`, que e o unico papel
+ * autorizado a apagar auditoria (migration 0005). Sem isso o gatilho de imutabilidade
+ * barraria o SET NULL em cascata que a remocao do tenant dispara.
+ */
+export async function cleanupCreated(sql: Sql): Promise<void> {
+  const tenants = [...createdTenants];
+  const users = [...createdUsers];
+
+  createdTenants.clear();
+  createdUsers.clear();
+
+  if (tenants.length > 0) {
+    await sql.begin(async (tx) => {
+      await tx.unsafe('SET LOCAL ROLE cockpit_maintenance');
+      await tx`DELETE FROM audit_log WHERE tenant_id = ANY(${tenants})`;
+    });
+
+    await sql`DELETE FROM tenants WHERE id = ANY(${tenants})`;
+  }
+
+  if (users.length > 0) {
+    await sql`DELETE FROM users WHERE id = ANY(${users})`;
+  }
 }

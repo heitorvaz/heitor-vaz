@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 import type { Sql } from 'postgres';
 import { createConnection } from './client';
 import { databaseAvailable } from './testing/database-available';
@@ -16,7 +16,7 @@ import {
   createTenant,
   createUser,
   grantAgentAccess,
-  truncateAll,
+  cleanupCreated,
 } from './testing/fixtures';
 
 /**
@@ -34,13 +34,11 @@ const suite = temBanco ? describe : describe.skip;
 const sql: Sql = createConnection({ max: 4 });
 
 afterAll(async () => {
-  await sql.end({ timeout: 5 });
-});
-
-beforeEach(async () => {
   if (temBanco) {
-    await truncateAll(sql);
+    await cleanupCreated(sql);
   }
+
+  await sql.end({ timeout: 5 });
 });
 
 suite('isolamento entre tenants', () => {
@@ -306,13 +304,65 @@ suite('impersonation', () => {
 });
 
 suite('audit_log e imutavel', () => {
-  it('update e delete sao bloqueados no banco', async () => {
+  it('UPDATE e bloqueado, inclusive para o papel de manutencao', async () => {
     const tenant = await createTenant(sql);
     const staff = await createUser(sql, { isStartuStaff: true });
 
     await startImpersonation(sql, { staffUserId: staff.id, targetTenantId: tenant.id });
 
-    await expect(sql`UPDATE audit_log SET action = 'adulterado'`).rejects.toThrow(/imutavel/);
-    await expect(sql`DELETE FROM audit_log`).rejects.toThrow(/imutavel/);
+    // Adulterar registro nunca e legitimo, entao nao ha excecao para UPDATE. O papel de
+    // manutencao nem recebe o grant, entao esbarra na permissao antes do gatilho.
+    await expect(
+      sql.begin(async (tx) => {
+        await tx.unsafe('SET LOCAL ROLE cockpit_maintenance');
+        await tx`UPDATE audit_log SET action = 'adulterado' WHERE tenant_id = ${tenant.id}`;
+      }),
+    ).rejects.toThrow(/imutavel|permission denied/);
+  });
+
+  it('DELETE e bloqueado para os papeis da aplicacao', async () => {
+    const tenant = await createTenant(sql);
+    const staff = await createUser(sql, { isStartuStaff: true });
+
+    await startImpersonation(sql, { staffUserId: staff.id, targetTenantId: tenant.id });
+
+    for (const papel of ['authenticated', 'service_role']) {
+      // A RLS filtra as linhas antes do gatilho, entao o DELETE nao lanca: ele
+      // simplesmente nao alcanca nada. O que importa e que o registro sobrevive.
+      await sql
+        .begin(async (tx) => {
+          await tx.unsafe(`SET LOCAL ROLE ${papel}`);
+          await tx`DELETE FROM audit_log WHERE tenant_id = ${tenant.id}`;
+        })
+        .catch(() => undefined);
+
+      const restantes = await sql<{ total: string }[]>`
+        SELECT count(*)::text AS total FROM audit_log WHERE tenant_id = ${tenant.id}
+      `;
+
+      expect(restantes[0]?.total).toBe('1');
+    }
+  });
+
+  it('DELETE e permitido apenas ao papel de manutencao, que atende retencao e LGPD', async () => {
+    const tenant = await createTenant(sql);
+    const staff = await createUser(sql, { isStartuStaff: true });
+
+    await startImpersonation(sql, { staffUserId: staff.id, targetTenantId: tenant.id });
+
+    const antes = await sql<{ total: string }[]>`
+      SELECT count(*)::text AS total FROM audit_log WHERE tenant_id = ${tenant.id}
+    `;
+    expect(antes[0]?.total).toBe('1');
+
+    await sql.begin(async (tx) => {
+      await tx.unsafe('SET LOCAL ROLE cockpit_maintenance');
+      await tx`DELETE FROM audit_log WHERE tenant_id = ${tenant.id}`;
+    });
+
+    const depois = await sql<{ total: string }[]>`
+      SELECT count(*)::text AS total FROM audit_log WHERE tenant_id = ${tenant.id}
+    `;
+    expect(depois[0]?.total).toBe('0');
   });
 });
