@@ -1,9 +1,16 @@
 import { createRoute, z } from '@hono/zod-openapi';
-import { canonicalEventSchema, safeNormalize } from '@cockpit/core';
-import { recordEvents, upsertAgents, withServiceRole, type RecordEventInput } from '@cockpit/db';
+import { canonicalEventSchema, safeNormalize, type PayloadMode } from '@cockpit/core';
+import {
+  findTenantPayloadMode,
+  recordEvents,
+  upsertAgents,
+  withServiceRole,
+  type RecordEventInput,
+} from '@cockpit/db';
 import type { IngestDeps } from '../deps';
 import { authenticate } from '../auth/middleware';
 import { SIGNATURE_HEADER, TIMESTAMP_HEADER } from '../auth/signature';
+import { applyModeToEvent } from '../payload-mode';
 
 /**
  * `POST /v1/ingest/events`, a porta 1 da ingestao (ARCHITECTURE.md secao 3).
@@ -17,10 +24,15 @@ import { SIGNATURE_HEADER, TIMESTAMP_HEADER } from '../auth/signature';
  * 3. normalizacao, que e funcao pura e custa quase nada
  * 4. um INSERT em lote para garantir idempotencia
  * 5. um upsert em lote de agentes, para o auto provisionamento
- * 6. enfileiramento
+ * 6. mascaramento conforme o modo do tenant
+ * 7. enfileiramento
+ *
+ * O passo 6 esta aqui, e nao no worker, porque o job do BullMQ leva o evento inteiro:
+ * mascarar depois deixaria dado pessoal cru em transito no Redis (ARCHITECTURE.md
+ * secao 8).
  *
  * Precificacao, persistencia de run e span, upload de payload e rollup ficam todos no
- * worker, no PR 5.
+ * worker.
  */
 
 /** Limite de lote definido pela spec. */
@@ -213,7 +225,7 @@ export async function handleIngest(
   // Uma unica transacao no papel de servico cobre as duas escritas. Um INSERT em lote
   // resolve a idempotencia de todos os eventos de uma vez: evento ja conhecido nao
   // volta do RETURNING, e portanto nao e reenfileirado.
-  const recorded = await withServiceRole(deps.sql, async (tx) => {
+  const { recorded, payloadMode } = await withServiceRole(deps.sql, async (tx) => {
     const rows = await recordEvents(tx, toRecord);
 
     if (agentKeys.size > 0) {
@@ -224,7 +236,13 @@ export async function handleIngest(
       });
     }
 
-    return rows;
+    // O modo e lido aqui dentro para que a falta no cache reaproveite a transacao ja
+    // aberta, em vez de custar uma segunda ida ao banco no orcamento de 100 ms.
+    const mode: PayloadMode = await deps.payloadModeCache.resolve(auth.key.tenantId, () =>
+      findTenantPayloadMode(tx, auth.key.tenantId),
+    );
+
+    return { recorded: rows, payloadMode: mode };
   });
 
   const jobs: {
@@ -251,7 +269,9 @@ export async function handleIngest(
       tenantId: auth.key.tenantId,
       connectionId: auth.key.connectionId,
       eventRawId: row.id,
-      event: valid.event,
+      // Ultimo ponto em que o payload cru existe. Do publish em diante, so o que o
+      // tenant autorizou.
+      event: applyModeToEvent(valid.event, payloadMode),
     });
   });
 

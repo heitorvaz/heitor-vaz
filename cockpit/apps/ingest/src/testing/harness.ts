@@ -5,6 +5,7 @@ import { createApp } from '../app';
 import { generateIngestKey } from '../auth/key';
 import { signPayload, SIGNATURE_HEADER, TIMESTAMP_HEADER } from '../auth/signature';
 import { createKeyCache, type IngestDeps } from '../deps';
+import { createPayloadModeCache, type PayloadModeCacheOptions } from '../payload-mode';
 import { createInMemoryQueuePublisher } from '../queue';
 import { createInMemoryRateLimiter, type RateLimitOptions } from '../rate-limit';
 
@@ -76,16 +77,25 @@ export interface PostOptions {
   readonly rawBodyOverride?: string;
 }
 
-export async function createHarness(
-  options: { readonly rateLimit?: RateLimitOptions; readonly now?: () => number } = {},
-): Promise<Harness> {
+export interface HarnessOptions {
+  readonly rateLimit?: RateLimitOptions;
+  readonly now?: () => number;
+  /** `tenants.settings` bruto, para exercitar tambem valor invalido de `payload_mode`. */
+  readonly settings?: Record<string, string | number | boolean | null>;
+  readonly payloadModeCache?: PayloadModeCacheOptions;
+}
+
+export async function createHarness(options: HarnessOptions = {}): Promise<Harness> {
   const sql = postgres(process.env['DATABASE_URL']!, { max: 4, onnotice: () => {} });
 
   const tenantId = randomUUID();
   const connectionId = randomUUID();
   const slug = `t-${tenantId.slice(0, 8)}`;
 
-  await sql`INSERT INTO tenants (id, slug, name) VALUES (${tenantId}, ${slug}, ${slug})`;
+  await sql`
+    INSERT INTO tenants (id, slug, name, settings)
+    VALUES (${tenantId}, ${slug}, ${slug}, ${sql.json(options.settings ?? {})})
+  `;
   await sql`
     INSERT INTO connections (id, tenant_id, connector_type, name, status)
     VALUES (${connectionId}, ${tenantId}, 'http', 'HTTP generico', 'active')
@@ -108,6 +118,7 @@ export async function createHarness(
     queue,
     rateLimiter: createInMemoryRateLimiter(options.rateLimit),
     keyCache: createKeyCache(),
+    payloadModeCache: createPayloadModeCache(options.payloadModeCache),
     ...(options.now !== undefined ? { now: options.now } : {}),
   };
 

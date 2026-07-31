@@ -43,6 +43,34 @@
       "when": 1785507158921,
       "tag": "0005_audit_purge_path",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1785510106861,
+      "tag": "0006_pricing_and_metrics",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1785510164836,
+      "tag": "0007_telemetry_partitions",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1785510282889,
+      "tag": "0008_pricing_rls",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1785510342889,
+      "tag": "0009_partition_privileges",
+      "breakpoints": true
     }
   ]
 }

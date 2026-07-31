@@ -39,3 +39,24 @@ export type {
   RecordEventInput,
   RecordedEvent,
 } from './repositories/ingest';
+export {
+  DEFAULT_PAYLOAD_MODE,
+  PAYLOAD_MODE_SETTING,
+  findTenantPayloadMode,
+} from './repositories/tenants';
+export {
+  RUN_RESOLVE_WINDOW_DAYS,
+  markEventProcessed,
+  replaceSpans,
+  upsertAgentMetricsDaily,
+  upsertRun,
+} from './repositories/telemetry';
+export type {
+  AgentMetricsDailyRow,
+  MarkEventProcessedInput,
+  ReplaceSpansInput,
+  SpanInput,
+  UpsertAgentMetricsDailyInput,
+  UpsertRunInput,
+  UpsertedRun,
+} from './repositories/telemetry';

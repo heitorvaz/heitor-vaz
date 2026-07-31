@@ -2,6 +2,7 @@ import { serve } from '@hono/node-server';
 import postgres from 'postgres';
 import { createApp } from './app';
 import { createKeyCache } from './deps';
+import { createPayloadModeCache } from './payload-mode';
 import { createQueuePublisher } from './queue';
 import { createRedisRateLimiter } from './rate-limit';
 import IORedis from 'ioredis';
@@ -19,6 +20,7 @@ const app = createApp({
   queue,
   rateLimiter: createRedisRateLimiter(redis),
   keyCache: createKeyCache(),
+  payloadModeCache: createPayloadModeCache(),
 });
 
 serve({ fetch: app.fetch, port }, (info) => {

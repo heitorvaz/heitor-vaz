@@ -22,6 +22,11 @@ const FORBIDDEN = [
   'postgres',
   'bullmq',
   'ioredis',
+  // Builtin do Node tambem quebra a pureza: `storage/ref.ts` monta o ponteiro de payload
+  // e `masking/` roda no ingest e no worker, mas o pacote precisa continuar carregavel
+  // em qualquer runtime. Quem toca disco e a implementacao de apps/worker/src/storage.
+  'node:fs',
+  'node:path',
 ];
 
 function sourceFiles(dir: string): string[] {

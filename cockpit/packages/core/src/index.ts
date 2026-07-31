@@ -10,6 +10,8 @@ export * from './rbac/index';
 export * from './money';
 export * from './event/schema';
 export * from './normalize/index';
+export * from './masking/index';
+export * from './storage/index';
 export * from './pricing/types';
 export { resolveFxRate, resolveModelPricing, toIsoDate } from './pricing/catalog';
 export { createPricingEngine } from './pricing/price';

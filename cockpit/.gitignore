@@ -24,3 +24,6 @@ pnpm-debug.log*
 
 # Snapshot do Redis, caso alguem rode redis-server dentro do repo
 dump.rdb
+
+# Payload em disco local, alternativa ao R2 no desenvolvimento
+.data/

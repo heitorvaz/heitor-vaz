@@ -181,7 +181,13 @@ importers:
       ioredis:
         specifier: ^5.8.1
         version: 5.11.1
+      postgres:
+        specifier: ^3.4.9
+        version: 3.4.9
     devDependencies:
+      '@cockpit/ingest':
+        specifier: workspace:*
+        version: link:../ingest
       '@cockpit/tsconfig':
         specifier: workspace:*
         version: link:../../packages/tsconfig
