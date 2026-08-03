@@ -2,7 +2,7 @@
 
 Ponto de partida para quem abre uma conversa nova neste repositório. Leia isto, depois `CLAUDE.md`, depois a seção da spec do item que você for tocar.
 
-Última atualização: PR 5 concluído.
+Última atualização: PR 7 concluído.
 
 ---
 
@@ -16,14 +16,25 @@ Ponto de partida para quem abre uma conversa nova neste repositório. Leia isto,
 | 4 | Ingest service assinado | pronto |
 | 5 | Worker, particionamento, mascaramento | pronto |
 | 6 | Connector n8n pull | não começou |
-| 7 | Portal, telas principais | não começou |
+| 7 | Portal, telas principais | pronto |
 | 8 | Custos e export | não começou |
 | 9 | Budget e alertas | não começou |
 | 10 | Control plane, pausar e retomar | não começou |
 | 11 | Console StartU | não começou |
 | 12 | Catálogo declarativo de conectores | não começou |
 
-555 testes. `pnpm typecheck`, `pnpm lint`, `pnpm format:check`, `pnpm test` e `pnpm build` verdes.
+598 testes. `pnpm typecheck`, `pnpm lint`, `pnpm format:check`, `pnpm test` e `pnpm build` verdes, com Postgres e Redis de pé (nenhuma suíte pulada).
+
+## O que o PR 7 entregou
+
+Quatro telas em `apps/web`, todas Server Components, todas lendo por `packages/db`:
+
+- **Visão geral** (`/`): as cinco métricas da spec, sem a grade de cartões iguais que o piso de qualidade recusa. A hierarquia é frase de abertura, depois o que pede ação hoje (agente parado, agente sem nome), depois o gráfico de volume e custo sobrepostos, e só então as métricas subordinadas
+- **Agentes** (`/agentes`): lista filtrada por permissão, com `discovered` no topo, faixa de atividade que mostra o buraco e não a curva, e destaque para silêncio acima de 48 h
+- **Detalhe do agente** (`/agentes/[agentId]`): distribuição de latência em degraus, consumo por modelo e erros agrupados por assinatura, com identificadores normalizados para 400 falhas iguais virarem uma linha
+- **Detalhe da execução** (`/execucoes/[runId]`): cascata de spans em escala linear, com largura mínima para o passo de 12 ms não sumir, recuo para aninhamento e os três casos de payload (não guardado, expirado, guardado) tratados como situações distintas
+
+O que sustenta a honestidade dos números está em `CostValue` e em `CostAggregate`: custo nulo, custo parcial e custo zero são três estados diferentes na tela, e o total parcial vem marcado com quantas execuções ficaram de fora dele.
 
 ## O que já funciona de ponta a ponta
 
@@ -61,16 +72,16 @@ Pagamento, cobrança e faturamento **não aparecem em nenhum dos 12 PRs**. A spe
 - Payload em produção ainda vai para disco local. R2 entra trocando só a implementação da porta em `apps/worker/src/storage`
 - Supabase Auth nunca foi exercitado contra instância real, só tipos e build
 - `docker-compose.yml` não foi executado neste ambiente por bloqueio de rede; a validação foi contra Postgres e Redis locais
-- Sem Playwright ainda, porque não existe tela. Passa a fazer sentido no PR 7
+- **Sem Playwright.** O critério de aceite do PR 7 pedia um teste Playwright de permissão. Ele não foi escrito, e o motivo é que o fluxo de login por magic link exige uma instância real do Supabase para emitir o cookie assinado: sem ela, o teste só poderia rodar com um desvio de autenticação, que é um buraco de segurança pior que a ausência do teste. O critério em si está coberto por um caminho mais forte, em `apps/web/src/components/portal/agents-list.integration.test.tsx`: dois atores reais, RLS ligada, chamada ao mesmo router da tela, e a asserção é sobre o **HTML entregue**, provando que a chave do agente restrito não aparece na marcação do member. Playwright entra quando houver um Supabase de teste
+- **Flaky observado uma vez.** `pipeline.integration.test.ts > step.completed atrasado nao rebaixa o run encerrado nem apaga o custo do dia` falhou uma vez em cinco execuções da suíte completa, e passa isolado e em três execuções completas seguidas. As suítes rodam em paralelo contra o mesmo banco e compartilham o rollup do dia, então a suspeita é contenção, não regressão. Vale instrumentar antes de confiar
 
 ## Trabalhando em paralelo
 
-Os PRs 6, 7 e 9 tocam áreas quase disjuntas e podem correr em conversas separadas:
+Com o PR 7 fechado, os que podem correr em paralelo são o 6 e o 9:
 
 - **PR 6** vive em `packages/connectors` e `apps/worker`
-- **PR 7** vive em `apps/web`
 - **PR 9** precisa de Redis e toca `apps/worker` mais migrations novas
 
-PR 7 é o que mais destrava conversa paralela, porque nenhum outro item mexe em `apps/web`. Já os PRs 8, 9 e 10 dependem de decisões de schema que colidem entre si, então convém não rodar juntos.
+O PR 8 (custos e export) agora tem onde se apoiar: ele reaproveita `getOverview` e o padrão de custo incompleto de `packages/db/src/repositories/portal.ts`, e não deveria criar leitura nova do zero. Já os PRs 8, 9 e 10 dependem de decisões de schema que colidem entre si, então convém não rodar juntos.
 
 Antes de abrir uma conversa nova, garanta que ela parte do commit mais recente da branch: as migrations são sequenciais e duas conversas gerando migration ao mesmo tempo colidem no número.

@@ -45,6 +45,32 @@ export {
   findTenantPayloadMode,
 } from './repositories/tenants';
 export {
+  RUN_LOOKUP_WINDOW_DAYS,
+  getAgentDetail,
+  getOverview,
+  getRunDetail,
+  listPortalAgents,
+  listRuns,
+} from './repositories/portal';
+export type {
+  AgentDetail,
+  AgentRanking,
+  CostAggregate,
+  DailyPoint,
+  ErrorSignatureRow,
+  LatencyBucket,
+  ListRunsInput,
+  ModelBreakdownRow,
+  OverviewData,
+  OverviewTotals,
+  PeriodInput,
+  PortalAgentRow,
+  RunDetail,
+  RunListItem,
+  RunPage,
+  SpanRow,
+} from './repositories/portal';
+export {
   RUN_RESOLVE_WINDOW_DAYS,
   markEventProcessed,
   replaceSpans,

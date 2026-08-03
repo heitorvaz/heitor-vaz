@@ -5,7 +5,9 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./schema": "./src/schema/index.ts"
+    "./schema": "./src/schema/index.ts",
+    "./testing/fixtures": "./src/testing/fixtures.ts",
+    "./testing/database-available": "./src/testing/database-available.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

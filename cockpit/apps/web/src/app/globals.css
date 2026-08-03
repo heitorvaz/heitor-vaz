@@ -1,33 +1,100 @@
 @import 'tailwindcss';
 
 /* Tokens no formato esperado pelo shadcn/ui. Nenhuma cor de marca aqui: a marca
-   ainda nao esta definida (CLAUDE.md secao 3) e a paleta final entra com o tema. */
+   ainda nao esta definida (CLAUDE.md secao 3) e a paleta final entra com o tema.
+
+   O tema claro e o default por decisao de cena de uso, e nao por categoria: o portal
+   e usado majoritariamente em desktop, em horario comercial, por gestor de operacao
+   (DESIGN_BRIEF.md secao 12). O tema escuro acompanha a preferencia do sistema, que e
+   quem abre o alerta no celular fora do horario. */
 :root {
-  --radius: 0.625rem;
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.13 0.028 261.692);
-  --muted: oklch(0.967 0.003 264.542);
-  --muted-foreground: oklch(0.551 0.027 264.364);
-  --border: oklch(0.928 0.006 264.531);
+  --radius: 0.875rem;
+
+  --background: oklch(0.995 0.001 260);
+  --foreground: oklch(0.19 0.02 261.7);
+
+  --surface: oklch(1 0 0);
+  --surface-foreground: oklch(0.19 0.02 261.7);
+
+  --muted: oklch(0.968 0.003 264.5);
+  --muted-foreground: oklch(0.472 0.024 264.4);
+
+  --border: oklch(0.912 0.006 264.5);
+  --ring: oklch(0.55 0.12 258);
+
+  --accent: oklch(0.52 0.13 258);
+  --accent-foreground: oklch(0.99 0.003 258);
+
+  /* Semantica de estado. Nunca usada sozinha: sempre acompanha rotulo em texto, porque
+     cor isolada nao e informacao acessivel. */
+  --success: oklch(0.52 0.12 158);
+  --warning: oklch(0.62 0.13 75);
+  --danger: oklch(0.53 0.19 25);
+  --unknown: oklch(0.55 0.03 285);
+
+  /* Paleta categorica de serie. Ordenada por separacao em deuteranopia e protanopia,
+     e nao por matiz: azul, laranja queimado, teal, roxo, oliva. A cor de acento nao se
+     repete aqui em opacidades diferentes, que e como acento vira decoracao
+     (DESIGN_BRIEF.md secao 11). */
+  --series-1: oklch(0.55 0.13 258);
+  --series-2: oklch(0.63 0.14 55);
+  --series-3: oklch(0.58 0.09 195);
+  --series-4: oklch(0.52 0.13 315);
+  --series-5: oklch(0.6 0.09 120);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --background: oklch(0.13 0.028 261.692);
-    --foreground: oklch(0.985 0.002 247.839);
-    --muted: oklch(0.278 0.033 256.848);
-    --muted-foreground: oklch(0.707 0.022 261.325);
-    --border: oklch(1 0 0 / 10%);
+    --background: oklch(0.16 0.014 261.7);
+    --foreground: oklch(0.97 0.002 247.8);
+
+    --surface: oklch(0.204 0.018 261);
+    --surface-foreground: oklch(0.97 0.002 247.8);
+
+    --muted: oklch(0.268 0.024 258);
+    --muted-foreground: oklch(0.73 0.02 261.3);
+
+    --border: oklch(1 0 0 / 12%);
+    --ring: oklch(0.72 0.1 258);
+
+    --accent: oklch(0.72 0.11 258);
+    --accent-foreground: oklch(0.17 0.02 258);
+
+    --success: oklch(0.74 0.13 158);
+    --warning: oklch(0.79 0.13 78);
+    --danger: oklch(0.7 0.16 22);
+    --unknown: oklch(0.7 0.03 285);
+
+    --series-1: oklch(0.71 0.12 258);
+    --series-2: oklch(0.77 0.13 60);
+    --series-3: oklch(0.74 0.09 195);
+    --series-4: oklch(0.7 0.12 315);
+    --series-5: oklch(0.76 0.09 122);
   }
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
+  --color-surface: var(--surface);
+  --color-surface-foreground: var(--surface-foreground);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
   --color-border: var(--border);
+  --color-ring: var(--ring);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+  --color-unknown: var(--unknown);
+  --color-series-1: var(--series-1);
+  --color-series-2: var(--series-2);
+  --color-series-3: var(--series-3);
+  --color-series-4: var(--series-4);
+  --color-series-5: var(--series-5);
   --radius-lg: var(--radius);
+  --radius-md: calc(var(--radius) - 4px);
 }
 
 @layer base {
@@ -38,5 +105,19 @@
   body {
     background-color: var(--color-background);
     color: var(--color-foreground);
+  }
+
+  /* Foco visivel por teclado em tudo que recebe foco. Sem isto a navegacao por Tab
+     some, que e um dos itens que o piso de qualidade verifica no resultado. */
+  :focus-visible {
+    outline: 2px solid var(--color-ring);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+
+  /* Numero em tabela alinha por casa decimal. Monoespacada aqui e para medida, e nao
+     fantasia de "tecnico". */
+  .tabular {
+    font-variant-numeric: tabular-nums;
   }
 }
