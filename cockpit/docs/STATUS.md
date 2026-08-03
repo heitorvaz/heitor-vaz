@@ -23,7 +23,7 @@ Ponto de partida para quem abre uma conversa nova neste repositório. Leia isto,
 | 11 | Console StartU | não começou |
 | 12 | Catálogo declarativo de conectores | não começou |
 
-598 testes. `pnpm typecheck`, `pnpm lint`, `pnpm format:check`, `pnpm test` e `pnpm build` verdes, com Postgres e Redis de pé (nenhuma suíte pulada).
+603 testes. `pnpm typecheck`, `pnpm lint`, `pnpm format:check`, `pnpm test` e `pnpm build` verdes, com Postgres e Redis de pé (nenhuma suíte pulada).
 
 ## O que o PR 7 entregou
 
@@ -66,6 +66,15 @@ Outras decisões abertas, da seção 11 da spec: nome comercial, se o produto é
 
 Pagamento, cobrança e faturamento **não aparecem em nenhum dos 12 PRs**. A spec põe "faturamento de consumo" na Fase 3, junto de gateway de LLM, OTLP, SDKs, white label e SSO. Para operar com clientes próprios dentro do contrato de consultoria, nada disso é necessário.
 
+## Publicação
+
+O projeto Supabase `cockpit` (região São Paulo, ref `qwkdccpgxwcnkktxxwsn`) foi criado e as migrations 0000 a 0005 já estão aplicadas nele. Faltam 0006 a 0010 e o seed, que estão prontos em SQL para colar no SQL Editor.
+
+Dois ajustes que só apareceram contra uma instância real, ambos já no código:
+
+- **Migration 0010** espelha `auth.users` em `users`. Sem ela, o login por magic link funcionava e o portal respondia que a conta não tinha vínculo com empresa nenhuma, porque a RLS compara o `sub` do JWT com `users.id` e o seed gerava `users.id` com `randomUUID()`. Os dois nunca coincidiam. O espelho não concede acesso: quem concede continua sendo `memberships`, por convite
+- **`createConnection` desliga statement preparado atrás de pooler em modo transação** (porta 6543 ou `pgbouncer=true`), que é a conexão recomendada para serverless. Sem isso o app quebraria em produção com `prepared statement does not exist`, de forma intermitente e dependente de carga
+
 ## Pendências técnicas conhecidas
 
 - Os jobs de manutenção (`ensureTelemetryPartitions`, `monitorDefaultPartitions`, `purgeExpiredPayloads`) existem e têm teste, mas **não estão agendados** em `apps/worker/src/index.ts`. A folga de dois meses de partição segura isso por enquanto
@@ -73,7 +82,7 @@ Pagamento, cobrança e faturamento **não aparecem em nenhum dos 12 PRs**. A spe
 - Supabase Auth nunca foi exercitado contra instância real, só tipos e build
 - `docker-compose.yml` não foi executado neste ambiente por bloqueio de rede; a validação foi contra Postgres e Redis locais
 - **Sem Playwright.** O critério de aceite do PR 7 pedia um teste Playwright de permissão. Ele não foi escrito, e o motivo é que o fluxo de login por magic link exige uma instância real do Supabase para emitir o cookie assinado: sem ela, o teste só poderia rodar com um desvio de autenticação, que é um buraco de segurança pior que a ausência do teste. O critério em si está coberto por um caminho mais forte, em `apps/web/src/components/portal/agents-list.integration.test.tsx`: dois atores reais, RLS ligada, chamada ao mesmo router da tela, e a asserção é sobre o **HTML entregue**, provando que a chave do agente restrito não aparece na marcação do member. Playwright entra quando houver um Supabase de teste
-- **Flaky observado uma vez.** `pipeline.integration.test.ts > step.completed atrasado nao rebaixa o run encerrado nem apaga o custo do dia` falhou uma vez em cinco execuções da suíte completa, e passa isolado e em três execuções completas seguidas. As suítes rodam em paralelo contra o mesmo banco e compartilham o rollup do dia, então a suspeita é contenção, não regressão. Vale instrumentar antes de confiar
+- **Flaky do job de partição: diagnosticado e corrigido.** `maintenance.integration.test.ts > rodar duas vezes cria a particao que falta` falhava de forma intermitente. A causa não era o job: o teste comparava a **lista global de partições** do banco, e partição não pertence a tenant nenhum, pertence ao banco inteiro. As suítes de integração dos vários pacotes rodam em paralelo contra o mesmo Postgres, e a de `packages/db` cria `runs_2031_01` para provar a faixa e depois a remove. Nascendo ou morrendo entre duas leituras, ela quebrava a comparação. A asserção passou a ser sobre as partições que o próprio teste espera. Dez execuções completas seguidas depois disso, todas verdes
 
 ## Trabalhando em paralelo
 

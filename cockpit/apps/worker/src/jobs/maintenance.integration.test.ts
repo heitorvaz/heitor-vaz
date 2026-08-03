@@ -153,14 +153,28 @@ suite('job de particao', () => {
     particoesCriadas.push(runsNova, spansNova);
 
     const primeira = await ensureTelemetryPartitions(sql, 3);
-    const depoisDaPrimeira = await nomesDeParticao();
 
-    expect(depoisDaPrimeira.sort()).toEqual([...antes, runsNova, spansNova].sort());
+    // A asercao e sobre as particoes que **este** teste espera, e nao sobre a lista
+    // global do banco.
+    //
+    // Particao nao pertence a um tenant, pertence ao banco inteiro, e as suites de
+    // integracao dos varios pacotes rodam em paralelo contra o mesmo Postgres. A suite
+    // de packages/db, por exemplo, cria `runs_2031_01` para provar a faixa e depois a
+    // remove. Comparar a lista inteira, por igualdade ou por continencia, fazia este
+    // teste falhar quando aquela particao nascia ou morria entre duas leituras daqui,
+    // por um motivo que nada tem a ver com o job de particao.
+    //
+    // O que interessa continua provado: `antes` nao tinha a particao do mes mais tres,
+    // e depois da passada ela existe.
+    expect(await nomesDeParticao()).toEqual(expect.arrayContaining([runsNova, spansNova]));
 
     const segunda = await ensureTelemetryPartitions(sql, 3);
 
+    // Idempotencia do job: a segunda passada relata exatamente as mesmas particoes que
+    // a primeira. Esta comparacao pode ser por igualdade porque o valor sai do proprio
+    // job, e nao do estado global do banco.
     expect(segunda.partitions).toEqual(primeira.partitions);
-    expect((await nomesDeParticao()).sort()).toEqual(depoisDaPrimeira);
+    expect(await nomesDeParticao()).toEqual(expect.arrayContaining([runsNova, spansNova]));
   });
 
   it('recusa folga fora de faixa em vez de criar tabela demais', async () => {
