@@ -1,4 +1,4 @@
-import { applyPayloadMode, type PayloadMode } from '@cockpit/core';
+import { applyPayloadMode, maskEventColumns, type PayloadMode } from '@cockpit/core';
 
 /**
  * Modo de payload por tenant, aplicado no ingest (ARCHITECTURE.md secao 8).
@@ -7,7 +7,7 @@ import { applyPayloadMode, type PayloadMode } from '@cockpit/core';
  * do que soa: o ingest nao persiste payload nenhum, ele publica o evento inteiro no job
  * do BullMQ e quem sobe para o object storage e o worker. Se o mascaramento morasse la,
  * o dado pessoal cru ficaria em transito no Redis. Por isso ele acontece antes do
- * publish, e o payload cru nunca sai deste processo.
+ * publish, e o dado cru nunca sai deste processo.
  */
 
 interface CacheEntry {
@@ -93,8 +93,17 @@ export function createPayloadModeCache(options: PayloadModeCacheOptions = {}): P
 /**
  * Aplica o modo ao evento canonico inteiro.
  *
- * So o bloco `payload` e tocado. Todo o resto (`event_id`, `type`, `ts`, `agent`, `run`,
- * `usage`) e telemetria estrutural que o worker precisa intacta para precificar e
+ * Sao dois tratamentos diferentes, porque os campos tem destinos diferentes:
+ *
+ * 1. o bloco `payload` vai para object storage, e o modo decide entre nao persistir
+ *    (`none`), persistir mascarado (`masked`) ou persistir como veio (`full`)
+ * 2. `error.message`, `metadata`, `business`, `tags` e o nome e o `metadata` de cada
+ *    passo viram coluna do Postgres no worker. Eles nao tem como deixar de existir sem
+ *    esvaziar a telemetria, entao `none` e `masked` os mascaram e `full` os mantem crus
+ *    (ver `maskEventColumns` em packages/core)
+ *
+ * O que continua intocado em qualquer modo: `event_id`, `type`, `ts`, `agent`, `run` e
+ * `usage`. E telemetria estrutural que o worker precisa exata para precificar e
  * persistir, e nenhum desses campos carrega texto de conversa.
  */
 export function applyModeToEvent(event: unknown, mode: PayloadMode): unknown {
@@ -107,12 +116,12 @@ export function applyModeToEvent(event: unknown, mode: PayloadMode): unknown {
     return event;
   }
 
-  const record = event as Record<string, unknown>;
+  const record = maskEventColumns(event as Record<string, unknown>, mode);
 
   // Evento sem payload atravessa como esta. Sem esta guarda, o modo `masked` criaria a
   // chave `payload` com undefined em um evento que nunca a teve.
   if (!('payload' in record)) {
-    return event;
+    return record;
   }
 
   const decision = applyPayloadMode(record['payload'], mode);

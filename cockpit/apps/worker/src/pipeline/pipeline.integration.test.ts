@@ -230,6 +230,73 @@ function eventoRunFinished(options: EventoOptions = {}): Record<string, unknown>
   };
 }
 
+const CPF = '111.444.777-35';
+const EMAIL = 'joao.silva@empresa.com.br';
+const TELEFONE = '+55 11 98888-7777';
+
+const CPF_MASCARADO = '***.***.777-35';
+const EMAIL_MASCARADO = 'j***@empresa.com.br';
+const TELEFONE_MASCARADO = '+55 (11) *****-7777';
+
+/**
+ * Evento com dado pessoal em todo campo que termina em coluna do Postgres.
+ *
+ * `error.message` vira `runs.error_message`, `metadata` e `business` viram
+ * `runs.metadata`, `steps[].name` e `steps[].metadata` viram `spans.name` e
+ * `spans.metadata`. Nenhum deles passa por object storage, entao o modo do tenant
+ * precisa valer aqui tambem (ARCHITECTURE.md secao 8).
+ */
+function eventoComPiiEmColuna(externalRunId: string): Record<string, unknown> {
+  const startedAt = new Date(agora().getTime() - 5_000);
+
+  return {
+    event_id: `evt-${randomUUID()}`,
+    ts: new Date(startedAt.getTime() + 1_500).toISOString(),
+    type: 'run.failed',
+    agent: { key: 'sdr-inbound', platform: 'n8n' },
+    run: {
+      id: externalRunId,
+      status: 'error',
+      started_at: startedAt.toISOString(),
+      duration_ms: 1_500,
+    },
+    error: { code: 'CRM_TIMEOUT', message: `Nao consegui responder ${EMAIL}, CPF ${CPF}` },
+    metadata: { contato: { telefone: TELEFONE }, tentativas: 3 },
+    business: { lead: `lead de ${EMAIL}`, score_bant: 78 },
+    steps: [{ type: 'tool', name: `consulta-crm ${CPF}`, metadata: { titular: EMAIL } }],
+    tags: [`campanha-julho`, `titular-${CPF}`],
+  };
+}
+
+interface ColunasComTexto {
+  readonly error_message: string | null;
+  readonly metadata: string;
+  readonly tags: readonly string[];
+  readonly span_name: string;
+  readonly span_metadata: string;
+}
+
+/** Le como texto o que foi parar em coluna, que e onde a asercao precisa olhar. */
+async function lerColunasComTexto(
+  tenantId: string,
+  externalRunId: string,
+): Promise<ColunasComTexto> {
+  const [linha] = await sql<ColunasComTexto[]>`
+    SELECT r.error_message,
+           r.metadata::text AS metadata,
+           r.tags,
+           s.name           AS span_name,
+           s.metadata::text AS span_metadata
+    FROM runs r
+    JOIN spans s ON s.tenant_id = r.tenant_id AND s.run_id = r.id
+    WHERE r.tenant_id = ${tenantId} AND r.external_run_id = ${externalRunId}
+  `;
+
+  expect(linha).toBeDefined();
+
+  return linha!;
+}
+
 interface RunRow {
   readonly id: string;
   readonly status: string;
@@ -642,6 +709,69 @@ suite('pipeline do worker', () => {
     `;
 
     expect(contagem[0]?.count).toBe('0');
+  });
+
+  it.each([['none' as const], ['masked' as const]])(
+    'payload_mode %s mascara error, metadata, business, tags e nome de span antes da coluna',
+    async (modo) => {
+      const origem = await criarOrigem(modo);
+      const externalRunId = `exec-pii-${modo}`;
+      const event = eventoComPiiEmColuna(externalRunId);
+      const eventRawId = await registrarEvento(
+        origem,
+        event as unknown as { event_id: string; type: string; agent: { key: string } },
+      );
+
+      await processor.process({ ...origem, eventRawId, event });
+
+      const colunas = await lerColunasComTexto(origem.tenantId, externalRunId);
+
+      // Nenhuma forma do dado cru chega ao banco, nem pontuada nem so em digitos.
+      const tudo = JSON.stringify(colunas);
+
+      expect(tudo).not.toContain(CPF);
+      expect(tudo).not.toContain('11144477735');
+      expect(tudo).not.toContain(EMAIL);
+      expect(tudo).not.toContain('98888-7777');
+
+      // E o que sobrou continua util para o suporte: o formato sobrevive e a cauda
+      // visivel identifica o caso sem reconstruir o documento.
+      expect(colunas.error_message).toBe(
+        `Nao consegui responder ${EMAIL_MASCARADO}, CPF ${CPF_MASCARADO}`,
+      );
+      expect(JSON.parse(colunas.metadata)).toEqual({
+        contato: { telefone: TELEFONE_MASCARADO },
+        tentativas: 3,
+        business: { lead: `lead de ${EMAIL_MASCARADO}`, score_bant: 78 },
+      });
+      expect(colunas.tags).toEqual(['campanha-julho', `titular-${CPF_MASCARADO}`]);
+      expect(colunas.span_name).toBe(`consulta-crm ${CPF_MASCARADO}`);
+      expect(JSON.parse(colunas.span_metadata)).toEqual({ titular: EMAIL_MASCARADO });
+    },
+  );
+
+  it('payload_mode full mantem cru o que vai para coluna, que e a escolha explicita do tenant', async () => {
+    const origem = await criarOrigem('full');
+    const externalRunId = 'exec-pii-full';
+    const event = eventoComPiiEmColuna(externalRunId);
+    const eventRawId = await registrarEvento(
+      origem,
+      event as unknown as { event_id: string; type: string; agent: { key: string } },
+    );
+
+    await processor.process({ ...origem, eventRawId, event });
+
+    const colunas = await lerColunasComTexto(origem.tenantId, externalRunId);
+
+    expect(colunas.error_message).toBe(`Nao consegui responder ${EMAIL}, CPF ${CPF}`);
+    expect(JSON.parse(colunas.metadata)).toEqual({
+      contato: { telefone: TELEFONE },
+      tentativas: 3,
+      business: { lead: `lead de ${EMAIL}`, score_bant: 78 },
+    });
+    expect(colunas.tags).toEqual(['campanha-julho', `titular-${CPF}`]);
+    expect(colunas.span_name).toBe(`consulta-crm ${CPF}`);
+    expect(JSON.parse(colunas.span_metadata)).toEqual({ titular: EMAIL });
   });
 
   it('mesmo external_run_id em tenants diferentes nao se mistura, nem pela RLS', async () => {

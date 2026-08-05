@@ -6,6 +6,21 @@ import { isPayloadMode, type PayloadMode } from '@cockpit/core';
  *
  * `tenants.settings` e jsonb: o banco garante que e JSON, nunca que a chave existe nem
  * que o valor tem o tipo esperado. Quem le valida (ARCHITECTURE.md secao 8).
+ *
+ * O que cada modo de `payload_mode` significa:
+ *
+ * | modo     | bloco `payload` (object storage) | campos que viram coluna |
+ * | -------- | -------------------------------- | ----------------------- |
+ * | `none`   | nao persiste nada                | mascarados              |
+ * | `masked` | persiste mascarado               | mascarados              |
+ * | `full`   | persiste como veio               | crus                    |
+ *
+ * Os campos que viram coluna sao `error.message` (`runs.error_message`), `metadata` e
+ * `business` (`runs.metadata`), `tags` (`runs.tags`) e o nome e o `metadata` de cada
+ * passo (`spans.name` e `spans.metadata`). Nenhum deles vai para object storage, entao
+ * `none` nao tem como deixar de persisti-los sem esvaziar a telemetria: ele os mascara,
+ * igual ao `masked`. A semantica de campo a campo esta em
+ * packages/core/src/masking/columns.ts.
  */
 
 /**

@@ -35,11 +35,26 @@ import {
  */
 
 /**
- * Modo de payload por tenant.
+ * Modo de payload por tenant, gravado em `tenants.settings.payload_mode`.
  *
- * - `none`: nao persiste payload nenhum
- * - `masked`: persiste o payload mascarado
- * - `full`: persiste como veio
+ * O nome fala de payload, mas o modo governa dois destinos diferentes, e a semantica em
+ * cada um e o que importa na hora de configurar um tenant:
+ *
+ * | modo     | bloco `payload` (object storage) | campos que viram coluna |
+ * | -------- | -------------------------------- | ----------------------- |
+ * | `none`   | nao persiste nada                | mascarados              |
+ * | `masked` | persiste mascarado               | mascarados              |
+ * | `full`   | persiste como veio               | crus                    |
+ *
+ * Os campos que viram coluna sao `error.message`, `metadata`, `business`, `tags` e o nome
+ * e o `metadata` de cada passo. Eles nao tem para onde ir a nao ser a coluna: descartar
+ * qualquer um deles esvazia a telemetria (sem nome de passo nao ha waterfall, sem
+ * `business` nao ha ligacao entre custo e resultado). Por isso `none` os mascara em vez
+ * de remove-los, e por isso `none` e `masked` se comportam igual nesse ponto. A lista
+ * completa e o raciocinio de cada campo estao em `columns.ts`.
+ *
+ * `full` mantem tudo cru dos dois lados, e e escolha explicita do tenant: o default e
+ * `masked` (ver `DEFAULT_PAYLOAD_MODE` em packages/db).
  */
 export type PayloadMode = 'none' | 'masked' | 'full';
 

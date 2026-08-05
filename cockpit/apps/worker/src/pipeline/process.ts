@@ -1,5 +1,6 @@
 import {
   createPricingEngine,
+  maskEventColumns,
   toIsoDate,
   type Money,
   type PayloadMode,
@@ -88,7 +89,6 @@ export function createEventProcessor(deps: EventProcessorDeps): EventProcessor {
   return {
     async process(data: unknown): Promise<ProcessedEvent> {
       const job = parseIngestJob(data);
-      const { event } = job;
 
       // Catalogo e configuracao ficam fora da transacao: os dois vem de cache e uma
       // eventual ida ao banco nao precisa segurar a transacao de escrita.
@@ -97,6 +97,14 @@ export function createEventProcessor(deps: EventProcessorDeps): EventProcessor {
         deps.catalog.load(),
       ]);
 
+      // Antes de qualquer derivacao, e nao so antes do INSERT: e daqui que saem
+      // `runs.error_message`, `runs.metadata`, `runs.tags`, `spans.name` e
+      // `spans.metadata`, e nenhuma delas passa por object storage. Nos modos `none` e
+      // `masked` o dado pessoal nao pode chegar a coluna nenhuma (ARCHITECTURE.md secao
+      // 8). O ingest ja aplica a mesma regra antes de publicar na fila; repetir aqui
+      // cobre origem que nao passa pelo ingest, como o connector de pull, e mascarar duas
+      // vezes tem o mesmo resultado de mascarar uma.
+      const event = maskEventColumns(job.event, config.payloadMode);
       const engine = createPricingEngine(catalog);
       const run = runRefOf(event);
       const startedAt =

@@ -51,6 +51,23 @@ function eventoComPii(): Record<string, unknown> {
   };
 }
 
+/**
+ * Dado pessoal fora do `payload`, nos campos que o worker grava em coluna do Postgres.
+ *
+ * Eles nao passam por object storage, entao e aqui, antes do publish, que o modo do
+ * tenant precisa alcanca-los (ARCHITECTURE.md secao 8).
+ */
+function eventoComPiiForaDoPayload(): Record<string, unknown> {
+  return {
+    ...canonicalEvent({ type: 'run.failed' }),
+    error: { code: 'CRM_TIMEOUT', message: `Nao consegui responder ${EMAIL}` },
+    metadata: { contato: { telefone: TELEFONE } },
+    business: { lead: `lead de ${EMAIL}`, score_bant: 78 },
+    tags: ['producao', `titular-${CPF}`],
+    steps: [{ type: 'tool', name: `consulta-crm ${CPF}` }],
+  };
+}
+
 /** Ultimo job publicado. Cada teste posta um evento so. */
 function ultimoJob(harness: Harness): QueueJob {
   return harness.queue.published[harness.queue.published.length - 1]!;
@@ -60,15 +77,34 @@ function eventoDoJob(harness: Harness): Record<string, unknown> {
   return ultimoJob(harness).event as Record<string, unknown>;
 }
 
-/** O evento sem o bloco `payload`, que e a parte que nenhum modo pode alterar. */
+/** O evento sem o bloco `payload`, para comparar o resto. */
 function semPayload(evento: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(Object.entries(evento).filter(([chave]) => chave !== 'payload'));
+}
+
+/**
+ * Telemetria estrutural: os campos que nenhum modo pode alterar, porque o worker precisa
+ * deles exatos para precificar, particionar e persistir.
+ */
+function estrutura(evento: Record<string, unknown>): Record<string, unknown> {
+  const campos = ['event_id', 'type', 'ts', 'agent', 'run', 'usage'];
+
+  return Object.fromEntries(Object.entries(evento).filter(([chave]) => campos.includes(chave)));
 }
 
 suite('modo full', () => {
   it('publica o evento inteiro, sem tocar no payload', async () => {
     const harness = await comModo('full');
     const evento = eventoComPii();
+
+    expect((await harness.post(evento)).status).toBe(202);
+
+    expect(eventoDoJob(harness)).toEqual(evento);
+  });
+
+  it('mantem cru tambem o que vai para coluna', async () => {
+    const harness = await comModo('full');
+    const evento = eventoComPiiForaDoPayload();
 
     expect((await harness.post(evento)).status).toBe(202);
 
@@ -95,7 +131,7 @@ suite('modo masked', () => {
     });
   });
 
-  it('nao altera nenhum outro campo do evento', async () => {
+  it('nao altera a telemetria estrutural do evento', async () => {
     const harness = await comModo('masked');
     const evento = eventoComPii();
 
@@ -104,12 +140,35 @@ suite('modo masked', () => {
     expect(semPayload(eventoDoJob(harness))).toEqual(semPayload(evento));
   });
 
+  it('mascara tambem error, metadata, business, tags e nome de passo', async () => {
+    const harness = await comModo('masked');
+    const evento = eventoComPiiForaDoPayload();
+
+    expect((await harness.post(evento)).status).toBe(202);
+
+    const publicado = eventoDoJob(harness);
+
+    expect(publicado['error']).toEqual({
+      code: 'CRM_TIMEOUT',
+      message: `Nao consegui responder ${EMAIL_MASCARADO}`,
+    });
+    expect(publicado['metadata']).toEqual({ contato: { telefone: TELEFONE_MASCARADO } });
+    expect(publicado['business']).toEqual({
+      lead: `lead de ${EMAIL_MASCARADO}`,
+      score_bant: 78,
+    });
+    expect(publicado['tags']).toEqual(['producao', `titular-${CPF_MASCARADO}`]);
+    expect(publicado['steps']).toEqual([{ type: 'tool', name: `consulta-crm ${CPF_MASCARADO}` }]);
+    expect(estrutura(publicado)).toEqual(estrutura(evento));
+  });
+
   it('o dado cru nao chega a fila em nenhuma forma', async () => {
     const harness = await comModo('masked');
 
     await harness.post(eventoComPii());
+    await harness.post(eventoComPiiForaDoPayload());
 
-    const serializado = JSON.stringify(ultimoJob(harness));
+    const serializado = JSON.stringify(harness.queue.published);
 
     expect(serializado).not.toContain(CPF);
     expect(serializado).not.toContain('11144477735');
@@ -131,6 +190,28 @@ suite('modo none', () => {
     // subir" de "payload perdido no caminho".
     expect('payload' in publicado).toBe(false);
     expect(publicado).toEqual(semPayload(evento));
+  });
+
+  it('mascara o que vai para coluna, porque descartar esvaziaria a telemetria', async () => {
+    // A diferenca entre `none` e `masked` e o payload, que aqui nao e persistido em lugar
+    // nenhum. `error.message`, `metadata`, `business`, `tags` e nome de passo nao tem
+    // outro destino a nao ser a coluna, entao o modo `none` os mascara em vez de
+    // descarta-los.
+    const harness = await comModo('none');
+    const evento = eventoComPiiForaDoPayload();
+
+    expect((await harness.post(evento)).status).toBe(202);
+
+    const publicado = eventoDoJob(harness);
+
+    expect(publicado['error']).toEqual({
+      code: 'CRM_TIMEOUT',
+      message: `Nao consegui responder ${EMAIL_MASCARADO}`,
+    });
+    expect(publicado['metadata']).toEqual({ contato: { telefone: TELEFONE_MASCARADO } });
+    expect(publicado['business']).toEqual({ lead: `lead de ${EMAIL_MASCARADO}`, score_bant: 78 });
+    expect(publicado['tags']).toEqual(['producao', `titular-${CPF_MASCARADO}`]);
+    expect(publicado['steps']).toEqual([{ type: 'tool', name: `consulta-crm ${CPF_MASCARADO}` }]);
   });
 
   it('o evento continua sendo aceito e registrado para idempotencia', async () => {
