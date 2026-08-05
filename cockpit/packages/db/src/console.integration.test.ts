@@ -5,7 +5,7 @@ import { createConnection } from './client';
 import { databaseAvailable } from './testing/database-available';
 import { withUserSession } from './context';
 import { withServiceRole } from './repositories/ingest';
-import { replaceSpans, upsertRun } from './repositories/telemetry';
+import { upsertRun, upsertSpans } from './repositories/telemetry';
 import { NotStartuStaffError } from './repositories/impersonation';
 import {
   createModelPrice,
@@ -489,15 +489,17 @@ async function semearRunSemPreco(input: {
       pricingSource: 'unpriced',
     });
 
-    await replaceSpans(tx, {
+    await upsertSpans(tx, {
       tenantId: input.tenantId,
       runId: run.id,
       runStartedAt: run.startedAt,
+      sourceEventId: `evt_${randomUUID()}`,
       spans:
         input.model === null
           ? [
               {
                 startedAt: run.startedAt,
+                sourceIndex: 0,
                 seq: 0,
                 type: 'tool',
                 name: 'consulta_crm',
@@ -508,6 +510,7 @@ async function semearRunSemPreco(input: {
           : [
               {
                 startedAt: run.startedAt,
+                sourceIndex: 0,
                 seq: 0,
                 type: 'llm',
                 name: 'qualificacao',
