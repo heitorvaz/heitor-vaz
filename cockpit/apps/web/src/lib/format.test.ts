@@ -4,6 +4,7 @@ import {
   estaSilencioso,
   formatBrl,
   formatDuration,
+  formatMonthLabel,
   formatSince,
   formatSuccessRate,
   formatTokens,
@@ -120,5 +121,17 @@ describe('tokens', () => {
     expect(formatTokens(840)).toBe('840');
     expect(formatTokens(2_140)).toBe('2,1 mil');
     expect(formatTokens(3_400_000)).toBe('3,4 mi');
+  });
+});
+
+describe('mes do comparativo', () => {
+  it('exibe o mes em UTC sem o fuso empurrar para o mes vizinho', () => {
+    expect(formatMonthLabel('2026-01')).toBe('01/2026');
+    expect(formatMonthLabel('2026-12')).toBe('12/2026');
+  });
+
+  it('devolve o valor cru quando ele nao e um mes, em vez de mostrar NaN', () => {
+    expect(formatMonthLabel('mes-que-vem')).toBe('mes-que-vem');
+    expect(formatMonthLabel('2026')).toBe('2026');
   });
 });

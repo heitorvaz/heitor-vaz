@@ -48,6 +48,23 @@ export function formatDayLabel(day: string): string {
   return dateFormatter.format(new Date(Date.UTC(year, month - 1, date, 12)));
 }
 
+/**
+ * Mes `YYYY-MM` em UTC, exibido como `mm/aaaa`.
+ *
+ * O rotulo nao usa nome de mes por extenso porque a coluna do comparativo e estreita e o
+ * numero e o que se compara. O dia 15 do meio do mes evita que a conversao de fuso
+ * empurre o rotulo para o mes vizinho.
+ */
+export function formatMonthLabel(month: string): string {
+  const [year, monthNumber] = month.split('-').map(Number);
+
+  if (year === undefined || monthNumber === undefined || Number.isNaN(monthNumber)) {
+    return month;
+  }
+
+  return `${String(monthNumber).padStart(2, '0')}/${String(year)}`;
+}
+
 export function formatInteger(value: number): string {
   return integerFormatter.format(value);
 }
