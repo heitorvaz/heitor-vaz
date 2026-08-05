@@ -68,7 +68,12 @@ Pagamento, cobrança e faturamento **não aparecem em nenhum dos 12 PRs**. A spe
 
 ## Publicação
 
-O projeto Supabase `cockpit` (região São Paulo, ref `qwkdccpgxwcnkktxxwsn`) foi criado e as migrations 0000 a 0005 já estão aplicadas nele. Faltam 0006 a 0010 e o seed, que estão prontos em SQL para colar no SQL Editor.
+O projeto Supabase `cockpit` (região São Paulo, ref `qwkdccpgxwcnkktxxwsn`) está criado e com **as onze migrations aplicadas**: 24 tabelas, 8 partições, 33 policies. Falta apenas o seed, que depende de existir uma conta em `auth.users` para se apoiar.
+
+O linter de segurança do Supabase acusou quatro avisos. Três foram corrigidos na migration 0011 e o quarto é divergência consciente:
+
+- `app.current_user_id`, `app.reject_audit_mutation` e `app.ensure_telemetry_partitions` tinham `search_path` mutável. A primeira é a mais séria: ela é a função que a RLS usa para saber quem é o ator, e aparece direto no `USING` de várias policies, onde quem manda no `search_path` é a sessão que consulta. Hoje o papel `authenticated` do Supabase não consegue criar schema, então o ataque não está disponível, mas o isolamento entre tenants inteiro não deveria depender de um privilégio que alguém pode afrouxar num painel
+- `citext` instalada no schema `public` fica como está. Mover a extensão exigiria derrubar e recriar `tenants.slug`, `users.email` e `agents.key`, com os índices únicos e as chaves estrangeiras que dependem delas. O ganho é organizacional e o risco é de perda de dado
 
 Dois ajustes que só apareceram contra uma instância real, ambos já no código:
 

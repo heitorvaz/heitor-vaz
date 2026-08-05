@@ -78,6 +78,13 @@
       "when": 1785510402889,
       "tag": "0010_supabase_auth_link",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1785510462889,
+      "tag": "0011_function_search_path",
+      "breakpoints": true
     }
   ]
 }
