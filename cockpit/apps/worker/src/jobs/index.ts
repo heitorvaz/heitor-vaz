@@ -1,13 +1,14 @@
 /**
- * Jobs de manutencao da telemetria.
+ * Jobs periodicos do worker.
  *
- * Nenhum deles consome a fila de eventos: sao tarefas periodicas. Superficie publica do
+ * Nenhum deles consome a fila de eventos: sao tarefas agendadas. Superficie publica do
  * modulo, no mesmo padrao de `src/pipeline/index.ts`.
  *
- * ATENCAO: `src/index.ts` ainda **nao** agenda nenhum dos tres. Enquanto a fiacao nao
- * existir, quem cria a particao do mes seguinte e o `cron.schedule` da secao 5 do
- * PARTITIONING.md, e onde ele nao estiver ligado a folga de dois meses da migration
- * `0007` e todo o prazo que existe antes de o evento comecar a cair na particao default.
+ * ATENCAO: dos quatro, apenas `pollN8nConnections` e agendado por `src/index.ts` (ver
+ * `schedule.ts`). Os tres de manutencao continuam sem agendamento: quem cria a particao
+ * do mes seguinte e o `cron.schedule` da secao 5 do PARTITIONING.md, e onde ele nao
+ * estiver ligado a folga de dois meses da migration `0007` e todo o prazo que existe
+ * antes de o evento comecar a cair na particao default.
  */
 
 export {
@@ -43,3 +44,20 @@ export type {
   RetentionTargetSource,
   TenantPurgeResult,
 } from './retention';
+export {
+  N8N_POLL_INTERVAL_MS,
+  N8N_POLL_JOB_NAME,
+  N8nPollConfigurationError,
+  describeConnectionFailure,
+  pollN8nConnections,
+} from './n8n-poll';
+export type {
+  N8nClientInput,
+  N8nConnectionPollResult,
+  N8nPollDeps,
+  N8nPollFailure,
+  N8nPollOptions,
+  N8nPollResult,
+} from './n8n-poll';
+export { MAINTENANCE_CONCURRENCY, SCHEDULED_JOBS } from './schedule';
+export type { ScheduledJob } from './schedule';

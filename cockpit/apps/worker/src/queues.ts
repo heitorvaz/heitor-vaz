@@ -13,9 +13,32 @@ export const QUEUE_PREFIX = INTERNAL_ID;
 export const QUEUE_NAMES = {
   /** Eventos crus recebidos pelo ingest, aguardando normalize > price > persist. */
   ingestEvents: 'ingest-events',
+  /** Tarefas periodicas: particao, retencao e leitura das instancias dos clientes. */
+  maintenance: 'maintenance',
 } as const;
 
 export type QueueName = (typeof QUEUE_NAMES)[keyof typeof QUEUE_NAMES];
+
+/**
+ * Publicacao na fila de eventos.
+ *
+ * O ingest tem a sua propria implementacao desta mesma ideia
+ * (`apps/ingest/src/queue.ts`). Aqui existe porque o connector de pull publica **na mesma
+ * fila** sem passar pelo ingest: a instancia do cliente nao faz POST nenhum, e o worker e
+ * quem vai buscar (ARCHITECTURE.md secao 3, porta 2). O formato do job e identico, entao o
+ * consumidor nao sabe nem precisa saber por qual porta o evento entrou.
+ */
+export interface QueueJob {
+  readonly tenantId: string;
+  readonly connectionId: string;
+  readonly eventRawId: string;
+  /** Evento canonico ja submetido ao modo de payload do tenant. */
+  readonly event: unknown;
+}
+
+export interface QueuePublisher {
+  publish(jobs: readonly QueueJob[]): Promise<void>;
+}
 
 /**
  * Conexao Redis para o BullMQ.

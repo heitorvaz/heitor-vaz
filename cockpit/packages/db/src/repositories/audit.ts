@@ -1,4 +1,4 @@
-import type { TransactionSql } from 'postgres';
+import type { Sql, TransactionSql } from 'postgres';
 import type { TenantContext } from '../context';
 
 /**
@@ -70,6 +70,61 @@ export async function writeAuditLog(
 
   if (row === undefined) {
     throw new Error('audit_log nao registrou a acao.');
+  }
+
+  return row;
+}
+
+export interface SystemAuditEntry {
+  readonly tenantId: string;
+  readonly action: string;
+  readonly targetType?: string | null;
+  readonly targetId?: string | null;
+  readonly before?: AuditDiff | null;
+  readonly after?: AuditDiff | null;
+}
+
+/**
+ * Escrita no `audit_log` por um ator que nao e usuario.
+ *
+ * A regra 4 do CLAUDE.md nao abre excecao para acao de maquina, e o worker faz acao
+ * mutante de verdade: ele marca uma conexao como `error` e a tira do ar. `writeAuditLog`
+ * nao serve para isso porque ele exige um `TenantContext`, e um job agendado nao tem
+ * usuario nem IP. Fabricar um usuario falso seria pior do que assumir a ausencia: o
+ * `actor_type` `system` ja existe no enum justamente para este caso, e `actor_id` e
+ * `ip` nulos dizem a verdade sobre quem agiu.
+ *
+ * O `tenant_id` continua obrigatorio: a acao sempre tem dono, mesmo sem ator humano.
+ *
+ * O parametro e `Sql` e nao `TransactionSql` porque o chamador de sistema entra por
+ * `withServiceRole`, que entrega a transacao ja aberta com o tipo mais largo. Quem chama
+ * continua responsavel por estar dentro de uma transacao: a auditoria e o efeito que ela
+ * descreve precisam subir ou cair juntos.
+ */
+export async function writeSystemAuditLog(
+  tx: Sql,
+  entry: SystemAuditEntry,
+): Promise<{ id: string }> {
+  const rows = await tx<{ id: string }[]>`
+    INSERT INTO audit_log (tenant_id, actor_type, actor_id, action, target_type, target_id, before, after, ip)
+    VALUES (
+      ${entry.tenantId},
+      'system',
+      NULL,
+      ${entry.action},
+      ${entry.targetType ?? null},
+      ${entry.targetId ?? null},
+      ${entry.before === undefined || entry.before === null ? null : tx.json(entry.before)},
+      ${entry.after === undefined || entry.after === null ? null : tx.json(entry.after)},
+      NULL
+    )
+    RETURNING id
+  `;
+
+  const row = rows[0];
+
+  if (row === undefined) {
+    throw new Error('audit_log nao registrou a acao do sistema.');
   }
 
   return row;

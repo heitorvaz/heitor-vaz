@@ -1,7 +1,15 @@
-import { UnrecoverableError, Worker, type Job } from 'bullmq';
+import { Queue, UnrecoverableError, Worker, type Job } from 'bullmq';
 import IORedis from 'ioredis';
 import { createConnection } from '@cockpit/db';
 import { QUEUE_NAMES, QUEUE_PREFIX, redisConnection } from './queues';
+import { createIngestQueuePublisher } from './publisher';
+import {
+  MAINTENANCE_CONCURRENCY,
+  SCHEDULED_JOBS,
+  N8N_POLL_JOB_NAME,
+  pollN8nConnections,
+} from './jobs/index';
+import { createFilesystemCredentialVault } from './vault/filesystem';
 import { createFilesystemPayloadStorage } from './storage/filesystem';
 import {
   createEventProcessor,
@@ -32,6 +40,15 @@ import {
  * seria descobrir na hora errada que o payload nao esta replicado.
  */
 const PAYLOAD_ROOT_DIR = process.env['PAYLOAD_ROOT_DIR']?.trim() || '.data/payloads';
+
+/**
+ * Cofre de credenciais do cliente.
+ *
+ * Arquivo local fora do banco de aplicacao, pelo mesmo raciocinio do payload: o segredo
+ * ja sai do Postgres agora (CLAUDE.md secao 4, regra 7), e a criptografia envelope com
+ * chave por tenant troca so a implementacao da porta no PR 10 (ver `vault/port.ts`).
+ */
+const VAULT_ROOT_DIR = process.env['VAULT_ROOT_DIR']?.trim() || '.data/vault';
 
 /** Eventos processados em paralelo por processo. */
 const CONCURRENCY = 8;
@@ -94,6 +111,71 @@ worker.on('error', (error) => {
 });
 
 /**
+ * Fila de tarefas periodicas.
+ *
+ * Separada da fila de eventos porque as duas tem perfil oposto: a de eventos e curta e
+ * paralela, a de manutencao e longa e serial. Um poll que demore nao pode ocupar as oito
+ * vagas que existem para processar telemetria.
+ */
+const maintenanceQueue = new Queue(QUEUE_NAMES.maintenance, { connection, prefix: QUEUE_PREFIX });
+const publisher = createIngestQueuePublisher(connection);
+const vault = createFilesystemCredentialVault({ rootDir: VAULT_ROOT_DIR });
+
+const maintenanceWorker = new Worker(
+  QUEUE_NAMES.maintenance,
+  async (job) => {
+    if (job.name !== N8N_POLL_JOB_NAME) {
+      // Job desconhecido nao e erro recuperavel: ele veio de uma versao diferente do
+      // codigo ou de um agendamento antigo que ficou no Redis.
+      throw new UnrecoverableError(`job de manutencao desconhecido: ${job.name}`);
+    }
+
+    const result = await pollN8nConnections({ sql, queue: publisher, vault });
+
+    return {
+      connections: result.connections.length,
+      enqueued: result.enqueued,
+      failures: result.failures.length,
+    };
+  },
+  { connection, prefix: QUEUE_PREFIX, concurrency: MAINTENANCE_CONCURRENCY },
+);
+
+maintenanceWorker.on('error', (error) => {
+  console.error('worker de manutencao falhou:', error.message);
+});
+
+/**
+ * Agendamento repetivel.
+ *
+ * `upsertJobScheduler` e idempotente pela chave, entao subir varias replicas do worker
+ * nao cria varios agendamentos, e mudar o intervalo no codigo reconfigura o existente em
+ * vez de acumular um segundo.
+ */
+async function scheduleJobs(): Promise<void> {
+  for (const scheduled of SCHEDULED_JOBS) {
+    await maintenanceQueue.upsertJobScheduler(
+      scheduled.key,
+      { every: scheduled.everyMs },
+      { name: scheduled.jobName, opts: { removeOnComplete: 100, removeOnFail: 500 } },
+    );
+
+    console.warn(
+      `job "${scheduled.jobName}" agendado a cada ${Math.round(scheduled.everyMs / 1000)}s`,
+    );
+  }
+
+  console.warn(`cofre de credenciais em disco local: ${VAULT_ROOT_DIR}.`);
+}
+
+void scheduleJobs().catch((error: unknown) => {
+  console.error(
+    'nao foi possivel agendar as tarefas periodicas:',
+    error instanceof Error ? error.message : String(error),
+  );
+});
+
+/**
  * Ultima parada de um job que falhou.
  *
  * So grava quando nao ha mais tentativa pela frente, senao o cliente veria erro em um
@@ -146,8 +228,8 @@ async function handleFailure(job: Job | undefined, error: Error): Promise<void> 
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.on(signal, () => {
-    void worker
-      .close()
+    void Promise.all([worker.close(), maintenanceWorker.close()])
+      .then(() => Promise.all([publisher.close(), maintenanceQueue.close()]))
       .then(() => connection.quit())
       .then(() => sql.end({ timeout: 5 }))
       .then(() => process.exit(0));

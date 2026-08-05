@@ -6,8 +6,22 @@ export * as schema from './schema/index';
 export { APP_DB_ROLE, withTenantContext, withUserSession } from './context';
 export type { TenantContext } from './context';
 
-export { listAuditLog, writeAuditLog } from './repositories/audit';
-export type { AuditActorType, AuditEntry } from './repositories/audit';
+export { listAuditLog, writeAuditLog, writeSystemAuditLog } from './repositories/audit';
+export type { AuditActorType, AuditEntry, SystemAuditEntry } from './repositories/audit';
+export {
+  POLLABLE_STATUSES,
+  findConnection,
+  listConnectionsByConnector,
+  markConnectionActive,
+  markConnectionError,
+  saveConnectionConfig,
+} from './repositories/connections';
+export type {
+  ConnectionRow,
+  ConnectionStatus,
+  ConnectionStatusInput,
+  SaveConnectionConfigInput,
+} from './repositories/connections';
 export { findAgentByKey, listAgents, listUserTeamIds } from './repositories/agents';
 export type { AgentRow } from './repositories/agents';
 export {
