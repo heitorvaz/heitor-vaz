@@ -1,4 +1,4 @@
-import type { Sql } from 'postgres';
+import type { Sql, TransactionSql } from 'postgres';
 
 /**
  * Acesso a dado do servico de ingestao.
@@ -15,6 +15,27 @@ export async function withServiceRole<T>(sql: Sql, run: (tx: Sql) => Promise<T>)
   const result = await sql.begin(async (tx) => {
     await tx.unsafe(`SET LOCAL ROLE ${INGEST_DB_ROLE}`);
     return run(tx as unknown as Sql) as Promise<never>;
+  });
+
+  return result as T;
+}
+
+/**
+ * A mesma transacao de servico, sem perder o tipo de transacao no caminho.
+ *
+ * `withServiceRole` entrega o handle como `Sql` porque os repositorios de telemetria
+ * declaram assim, e ali isso nao custa nada. Repositorio que precisa de atomicidade
+ * declarada, como o do catalogo de precos, recebe `TransactionSql` justamente para que o
+ * tipo recuse ser chamado fora de uma transacao: fechar a vigencia anterior e abrir a
+ * nova em duas transacoes deixaria o modelo sem preco vigente no intervalo.
+ */
+export async function withServiceRoleTransaction<T>(
+  sql: Sql,
+  run: (tx: TransactionSql) => Promise<T>,
+): Promise<T> {
+  const result = await sql.begin(async (tx) => {
+    await tx.unsafe(`SET LOCAL ROLE ${INGEST_DB_ROLE}`);
+    return run(tx) as Promise<never>;
   });
 
   return result as T;

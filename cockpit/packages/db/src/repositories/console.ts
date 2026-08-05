@@ -4,6 +4,7 @@ import { withUserSession, type TenantContext } from '../context';
 import { writeAuditLog } from './audit';
 import { NotStartuStaffError } from './impersonation';
 import { inviteMember } from './memberships';
+import { writeModelPriceVersion } from './pricing-catalog';
 
 /**
  * Console StartU, area cross tenant (ARCHITECTURE.md secao 6, bloco Console StartU).
@@ -99,16 +100,6 @@ function auditContextFor(context: ConsoleContext, tenantId: string): TenantConte
     ip: context.ip ?? null,
   };
 }
-
-/**
- * Marcador de acao sem tenant alvo.
- *
- * O catalogo de precos e global (migration 0008): nao existe tenant para apontar, e o
- * comentario de `audit_log` ja preve `tenant_id` nulo nesse caso. O valor vazio aqui
- * nunca chega ao banco, porque a entrada passa `tenantId: null` explicitamente e e ele
- * que vence em `writeAuditLog`.
- */
-const SEM_TENANT_ALVO = '';
 
 export interface ConsolePeriodInput {
   /** Inclusivo. */
@@ -560,112 +551,27 @@ export interface CreateModelPriceInput {
 /**
  * Cadastra uma vigencia nova no catalogo de precos.
  *
- * Duas garantias, e as duas existem para que corrigir preco hoje nao mexa no custo de
- * ontem (CLAUDE.md secao 4, regra 8):
+ * A semantica em si (fechar a vigencia aberta anterior, inserir a nova, auditar as
+ * duas coisas, nunca alterar tarifa ja publicada e nunca tocar em `runs`) vive em
+ * `repositories/pricing-catalog.ts`, porque o job diario de sincronismo do catalogo
+ * precisa exatamente dela. Ter duas implementacoes da regra 8 do CLAUDE.md seria ter
+ * duas chances de quebra-la.
  *
- * 1. **nenhuma tarifa existente e alterada.** O console so insere. A unica coluna que
- *    ele toca numa linha antiga e `effective_to`, para fechar a vigencia aberta na data
- *    em que a nova comeca. Sem isso ficariam duas vigencias abertas para o mesmo modelo,
- *    e o resolvedor teria de desempatar por conta propria
- * 2. **`runs` nunca e tocado.** Custo, cambio e data da cotacao ja estao congelados em
- *    cada execucao desde o PR 5. Preco novo vale para o que for precificado daqui para
- *    frente
+ * O que este envelope acrescenta e so o ator: aqui a mudanca sempre tem uma pessoa de
+ * staff por tras, e a auditoria registra o id dela.
  */
 export async function createModelPrice(
   tx: TransactionSql,
   context: ConsoleContext,
   input: CreateModelPriceInput,
 ): Promise<ModelPriceRow> {
-  const anteriores = await tx<{ id: string; effective_from: string }[]>`
-    SELECT id, effective_from::text AS effective_from
-    FROM model_pricing
-    WHERE provider = ${input.provider}
-      AND model = ${input.model}
-      AND effective_to IS NULL
-      AND effective_from < ${input.effectiveFrom}::date
-  `;
+  const { price } = await writeModelPriceVersion(
+    tx,
+    { kind: 'staff', userId: context.userId, ip: context.ip ?? null },
+    { ...input, origin: 'console' },
+  );
 
-  for (const anterior of anteriores) {
-    await tx`
-      UPDATE model_pricing
-      SET effective_to = ${input.effectiveFrom}::date
-      WHERE id = ${anterior.id}
-    `;
-
-    // Catalogo de precos e global: nao ha tenant alvo, e por isso `tenant_id` fica nulo
-    // aqui, que e o unico caso previsto no comentario de `audit_log`.
-    await writeAuditLog(tx, auditContextFor(context, SEM_TENANT_ALVO), {
-      action: 'model_pricing.period_closed',
-      targetType: 'model_pricing',
-      targetId: anterior.id,
-      tenantId: null,
-      actorType: 'startu',
-      before: { effectiveFrom: anterior.effective_from, effectiveTo: null },
-      after: { effectiveFrom: anterior.effective_from, effectiveTo: input.effectiveFrom },
-    });
-  }
-
-  const rows = await tx<RawModelPriceRow[]>`
-    INSERT INTO model_pricing (
-      provider, model, effective_from, input_per_1m, output_per_1m, cached_input_per_1m, currency
-    )
-    VALUES (
-      ${input.provider},
-      ${input.model},
-      ${input.effectiveFrom}::date,
-      ${input.inputPer1m},
-      ${input.outputPer1m},
-      ${input.cachedInputPer1m ?? null},
-      ${input.currency ?? 'USD'}
-    )
-    RETURNING
-      id,
-      provider::text AS provider,
-      model::text    AS model,
-      effective_from::text AS effective_from,
-      effective_to::text   AS effective_to,
-      input_per_1m::text        AS input_per_1m,
-      output_per_1m::text       AS output_per_1m,
-      cached_input_per_1m::text AS cached_input_per_1m,
-      currency::text AS currency
-  `;
-
-  const criado = rows[0];
-
-  if (criado === undefined) {
-    // A policy `model_pricing_staff_write` recusa a linha em silencio quando o ator nao
-    // e staff: o INSERT nao lanca, so nao devolve nada.
-    throw new NotStartuStaffError();
-  }
-
-  await writeAuditLog(tx, auditContextFor(context, SEM_TENANT_ALVO), {
-    action: 'model_pricing.created',
-    targetType: 'model_pricing',
-    targetId: criado.id,
-    tenantId: null,
-    actorType: 'startu',
-    after: {
-      provider: criado.provider,
-      model: criado.model,
-      effectiveFrom: criado.effective_from,
-      inputPer1m: criado.input_per_1m,
-      outputPer1m: criado.output_per_1m,
-      cachedInputPer1m: criado.cached_input_per_1m,
-      currency: criado.currency,
-    },
-  });
-
-  return {
-    id: criado.id,
-    provider: criado.provider,
-    model: criado.model,
-    effectiveFrom: criado.effective_from,
-    effectiveTo: criado.effective_to,
-    inputPer1m: criado.input_per_1m,
-    outputPer1m: criado.output_per_1m,
-    cachedInputPer1m: criado.cached_input_per_1m,
-    currency: criado.currency,
-  };
+  return price;
 }
 
 export interface UnpricedModelRow {
