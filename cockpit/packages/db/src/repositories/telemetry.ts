@@ -1,5 +1,5 @@
 import type { Money, PricingSource, RunStatus, SpanType } from '@cockpit/core';
-import type { Sql } from 'postgres';
+import type { JSONValue, Sql } from 'postgres';
 
 /**
  * Persistencia de telemetria, usada pelo worker (ARCHITECTURE.md secoes 2.3 e 3.2).
@@ -104,6 +104,11 @@ export async function upsertRun(sql: Sql, input: UpsertRunInput): Promise<Upsert
   const tokensCached = input.tokensCached ?? null;
   const pricingSource = input.pricingSource ?? null;
   const tags = input.tags === undefined || input.tags === null ? null : [...input.tags];
+  // O `::text` antes do `::jsonb` nao e decorativo. O driver olha o cast que vem logo
+  // depois do parametro para decidir o tipo dele: com `${texto}::jsonb` ele manda o valor
+  // ja serializado como JSON, e o JSON de uma string e uma string entre aspas, entao a
+  // coluna guardaria `"{\"a\":1}"` (jsonb do tipo string) no lugar do objeto. Passando
+  // por `text`, quem interpreta o JSON e o Postgres, que e o que se quer aqui.
   const metadata =
     input.metadata === undefined || input.metadata === null ? null : JSON.stringify(input.metadata);
 
@@ -128,7 +133,7 @@ export async function upsertRun(sql: Sql, input: UpsertRunInput): Promise<Upsert
       COALESCE(${pricingSource}::pricing_source, 'unpriced'),
       ${input.errorCode ?? null}, ${input.errorMessage ?? null},
       COALESCE(${tags}::text[], ARRAY[]::text[]),
-      COALESCE(${metadata}::jsonb, '{}'::jsonb)
+      COALESCE(${metadata}::text::jsonb, '{}'::jsonb)
     )
     ON CONFLICT (tenant_id, agent_id, external_run_id, started_at) DO UPDATE SET
       -- Escada de precedencia do status. running e o unico estado nao terminal, e e
@@ -160,7 +165,7 @@ export async function upsertRun(sql: Sql, input: UpsertRunInput): Promise<Upsert
       error_code     = COALESCE(EXCLUDED.error_code, runs.error_code),
       error_message  = COALESCE(EXCLUDED.error_message, runs.error_message),
       tags           = COALESCE(${tags}::text[], runs.tags),
-      metadata       = COALESCE(${metadata}::jsonb, runs.metadata)
+      metadata       = COALESCE(${metadata}::text::jsonb, runs.metadata)
     RETURNING id, started_at
   `;
 
@@ -391,11 +396,24 @@ async function updateSpan(
       tokens_cached  = ${span.tokensCached ?? 0},
       cost_usd       = ${span.costUsd ?? null},
       payload_ref    = ${span.payloadRef ?? null},
-      metadata       = ${JSON.stringify(span.metadata ?? {})}::jsonb
+      metadata       = ${JSON.stringify(span.metadata ?? {})}::text::jsonb
     WHERE tenant_id = ${input.tenantId}
       AND id = ${existing.id}
       AND started_at = ${existing.started_at}
   `;
+}
+
+/**
+ * Metadado do passo no tipo que o driver exige.
+ *
+ * `jsonb` aceita qualquer JSON, e o tipo do driver e mais estreito de proposito: ele quer
+ * provar em tempo de compilacao que nada de nao serializavel (symbol, bigint, funcao)
+ * entrou. O valor daqui vem de `metadata` do evento canonico, que atravessou
+ * `z.record(z.unknown())` depois de um `JSON.parse`, entao ele e JSON por construcao e a
+ * unica coisa que falta e dizer isso ao compilador.
+ */
+function asJsonValue(value: Record<string, unknown>): JSONValue {
+  return value as JSONValue;
 }
 
 async function insertSpans(
@@ -422,7 +440,10 @@ async function insertSpans(
     tokens_cached: span.tokensCached ?? 0,
     cost_usd: span.costUsd ?? null,
     payload_ref: span.payloadRef ?? null,
-    metadata: JSON.stringify(span.metadata ?? {}),
+    // `sql.json` e nao a string ja serializada: passando texto, o driver o entrega como
+    // valor JSON e a coluna guarda um jsonb do tipo string (`"{\"a\":1}"`) em vez do
+    // objeto. E o mesmo motivo do `::text::jsonb` de `upsertRun`, pelo outro lado.
+    metadata: sql.json(asJsonValue(span.metadata ?? {})),
   }));
 
   await sql`INSERT INTO spans ${sql(rows)}`;

@@ -644,6 +644,59 @@ suite('idempotencia de reprocessamento', () => {
     ]);
   });
 
+  it('metadata de run e de span chega ao banco como objeto jsonb, nao como string', async () => {
+    // O driver decide o tipo do parametro pelo cast que vem logo depois dele. Com
+    // `${texto}::jsonb` ele manda o texto ja serializado como JSON, e o JSON de uma
+    // string e uma string entre aspas: a coluna guardava `"{\"a\":1}"` e o run detail,
+    // que faz `Object.entries(run.metadata)`, quebrava a tela em pares de caractere.
+    const tenant = await createTenant(sql);
+    const agente = await createAgent(sql, { tenantId: tenant.id, key: 'sdr-metadata' });
+
+    const startedAt = agora();
+
+    const run = await withServiceRole(sql, async (tx) => {
+      const gravado = await upsertRun(tx, {
+        tenantId: tenant.id,
+        agentId: agente.id,
+        externalRunId: 'exec-metadata',
+        eventAt: startedAt,
+        status: 'success',
+        startedAt,
+        metadata: { business: { lead_qualificado: true }, tentativas: 2 },
+      });
+
+      await upsertSpans(tx, {
+        tenantId: tenant.id,
+        runId: gravado.id,
+        runStartedAt: gravado.startedAt,
+        sourceEventId: 'evt-metadata',
+        spans: [
+          {
+            startedAt,
+            sourceIndex: 0,
+            seq: 0,
+            type: 'tool',
+            name: 'passo',
+            metadata: { tentativa: 1 },
+          },
+        ],
+      });
+
+      return gravado;
+    });
+
+    const [linha] = await sql<{ run_kind: string; span_kind: string; business: boolean | null }[]>`
+      SELECT jsonb_typeof(r.metadata)                       AS run_kind,
+             jsonb_typeof(s.metadata)                       AS span_kind,
+             (r.metadata #> '{business,lead_qualificado}')::boolean AS business
+      FROM runs r
+      JOIN spans s ON s.tenant_id = r.tenant_id AND s.run_id = r.id
+      WHERE r.tenant_id = ${tenant.id} AND r.id = ${run.id}
+    `;
+
+    expect(linha).toEqual({ run_kind: 'object', span_kind: 'object', business: true });
+  });
+
   it('markEventProcessed fecha o evento e recusa id de outro tenant', async () => {
     const [alfa, beta] = await Promise.all([createTenant(sql), createTenant(sql)]);
 

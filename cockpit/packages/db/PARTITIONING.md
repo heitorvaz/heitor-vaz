@@ -66,6 +66,10 @@ CREATE TABLE spans (
   tenant_id      uuid        NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
   run_id         uuid        NOT NULL,
   parent_span_id uuid,
+  -- Identidade estavel do span, criada pela migration 0012. Anulaveis por causa das
+  -- linhas anteriores a ela, que continuam legiveis e ficam fora do upsert.
+  source_event_id text,
+  source_index    integer,
   seq            integer     NOT NULL DEFAULT 0,
   type           span_type   NOT NULL,
   name           text        NOT NULL,
@@ -346,12 +350,23 @@ CREATE INDEX runs_unpriced_idx              ON runs (tenant_id, started_at)
 
 CREATE INDEX spans_tenant_run_seq_idx  ON spans (tenant_id, run_id, seq);
 CREATE INDEX spans_tenant_started_idx  ON spans (tenant_id, started_at);
+
+CREATE UNIQUE INDEX spans_source_identity_key
+  ON spans (tenant_id, run_id, source_event_id, source_index, started_at)
+  WHERE source_event_id IS NOT NULL;
 ```
 
 Todos comecam por `tenant_id` porque nenhuma consulta do produto existe sem ele
 (CLAUDE.md secao 4, regra 1). `runs_unpriced_idx` e parcial: alimenta a fila de modelos
 sem preco do console StartU (ARCHITECTURE.md secao 6), que e um punhado de linhas dentro
 de uma tabela muito grande.
+
+`spans_source_identity_key` merece a mesma ressalva que a unica de `runs`: ela carrega
+`started_at` por imposicao do particionamento, e nesse caso a coluna **nao** e estavel,
+porque passo sem instante proprio herda o do run e o do run pode recuar. Por isso o
+`upsertSpans` nao usa `ON CONFLICT` contra ela: ele procura pela identidade sem prender o
+`started_at` e move a linha quando ela mudou de mes. O indice fica como rede contra
+duplicata dentro da particao e como registro da chave no schema.
 
 Nao ha indice so em `started_at`. A poda de particao ja resolve o recorte por mes, e o
 recorte fino dentro do mes sai dos indices compostos acima.
