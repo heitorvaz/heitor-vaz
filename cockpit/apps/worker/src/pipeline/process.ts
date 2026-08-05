@@ -10,10 +10,10 @@ import {
 } from '@cockpit/core';
 import {
   markEventProcessed,
-  replaceSpans,
   upsertAgentMetricsDaily,
   upsertRun,
   upsertAgents,
+  upsertSpans,
   withServiceRole,
   type AgentMetricsDailyRow,
 } from '@cockpit/db';
@@ -48,8 +48,9 @@ import type { TenantConfigSource } from './tenant-config';
  * reprocessamento sobrescrever em vez de acumular.
  *
  * **Nada aqui depende de o worker acertar contagem.** Run e idempotente por
- * (tenant, agent, external_run_id), span e apagado e regravado, e o rollup deriva o dia
- * inteiro de `runs`. Reprocessar o mesmo evento e, por construcao, operacao sem efeito.
+ * (tenant, agent, external_run_id), span e idempotente por
+ * (tenant, run, source_event_id, source_index), e o rollup deriva o dia inteiro de
+ * `runs`. Reprocessar o mesmo evento e, por construcao, operacao sem efeito.
  */
 
 export interface EventProcessorDeps {
@@ -158,17 +159,16 @@ export function createEventProcessor(deps: EventProcessorDeps): EventProcessor {
         // que este evento derivou. Span e rollup precisam da mesma chave de particao.
         const spans = buildSpans({ event, runStartedAt: persisted.startedAt, priceStep });
 
-        // Lista vazia nao apaga a waterfall ja gravada: um `run.finished` sem `steps` nao
-        // significa que o run deixou de ter passos.
-        const spanCount =
-          spans.length === 0
-            ? 0
-            : await replaceSpans(tx, {
-                tenantId: job.tenantId,
-                runId: persisted.id,
-                runStartedAt: persisted.startedAt,
-                spans,
-              });
+        // O upsert e por evento de origem: este evento so acrescenta ou atualiza os spans
+        // que ele mesmo trouxe. Passo de outro evento do mesmo run nao e tocado, entao um
+        // `step.completed` atrasado nao apaga mais a waterfall do `run.finished`.
+        const spanCount = await upsertSpans(tx, {
+          tenantId: job.tenantId,
+          runId: persisted.id,
+          runStartedAt: persisted.startedAt,
+          sourceEventId: event.event_id,
+          spans,
+        });
 
         const refs = await writePayloads(deps.storage, {
           tenantId: job.tenantId,

@@ -435,6 +435,73 @@ suite('pipeline do worker', () => {
     expect(depois.metrics?.costUsd).toBe('0.010200');
   });
 
+  it('step.completed atrasado acrescenta o passo e preserva a waterfall ja gravada', async () => {
+    // A regressao que o snapshot de spans causava: o `run.finished` grava a waterfall
+    // inteira e um `step.completed` atrasado, que carrega um passo so, apagava os outros.
+    // Com identidade estavel por evento de origem, o passo atrasado so acrescenta o que e
+    // dele, e reprocessar qualquer um dos dois eventos nao duplica nem apaga nada.
+    const origem = await criarOrigem('full');
+    const finished = eventoRunFinished({ externalRunId: 'exec-waterfall' });
+    const eventoFechamento = await registrarEvento(
+      origem,
+      finished as unknown as { event_id: string; type: string; agent: { key: string } },
+    );
+
+    const fechamento = await processor.process({
+      ...origem,
+      eventRawId: eventoFechamento,
+      event: finished,
+    });
+
+    expect(fechamento.spans).toBe(2);
+
+    const passo = {
+      event_id: `evt-${randomUUID()}`,
+      ts: new Date(agora().getTime() + 1_000).toISOString(),
+      type: 'step.completed',
+      agent: { key: 'sdr-inbound', platform: 'n8n' },
+      run: { id: 'exec-waterfall' },
+      step: { type: 'tool', name: 'passo-atrasado', duration_ms: 120 },
+    };
+
+    const eventoPasso = await registrarEvento(origem, passo);
+
+    await processor.process({ ...origem, eventRawId: eventoPasso, event: passo });
+
+    const nomes = async (): Promise<readonly string[]> => {
+      const linhas = await sql<{ name: string }[]>`
+        SELECT name
+        FROM spans
+        WHERE tenant_id = ${origem.tenantId} AND run_id = ${fechamento.runId}
+        ORDER BY name
+      `;
+
+      return linhas.map((linha) => linha.name);
+    };
+
+    expect(await nomes()).toEqual(['busca-crm', 'passo-atrasado', 'resposta']);
+
+    // Reprocessar o passo atrasado e idempotente: nem duplica o span dele nem ressuscita
+    // a semantica de snapshot em cima dos outros dois.
+    await processor.process({ ...origem, eventRawId: eventoPasso, event: passo });
+
+    expect(await nomes()).toEqual(['busca-crm', 'passo-atrasado', 'resposta']);
+
+    // E reprocessar o fechamento tambem: os dois spans dele sao atualizados no lugar, o
+    // passo atrasado continua onde estava.
+    await processor.process({ ...origem, eventRawId: eventoFechamento, event: finished });
+
+    expect(await nomes()).toEqual(['busca-crm', 'passo-atrasado', 'resposta']);
+
+    // A metrica do dia nao se mexe com nada disso: ela deriva de `runs`, e o run e um so.
+    const [metrica] = await sql<{ runs: number }[]>`
+      SELECT runs FROM agent_metrics_daily
+      WHERE tenant_id = ${origem.tenantId} AND day = ${toIsoDate(fechamento.runStartedAt!)}::date
+    `;
+
+    expect(metrica?.runs).toBe(1);
+  });
+
   it('modelo fora do catalogo fica unpriced com custo nulo, nunca zero', async () => {
     const origem = await criarOrigem('full');
     const event = eventoRunFinished({

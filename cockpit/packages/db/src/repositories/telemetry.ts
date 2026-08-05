@@ -12,7 +12,7 @@ import type { Sql } from 'postgres';
  *    carrega um recorte de tempo para o Postgres podar particao em vez de varrer o
  *    historico inteiro (packages/db/PARTITIONING.md)
  *
- * `upsertRun`, `replaceSpans` e `upsertAgentMetricsDaily` sao feitos para rodar na
+ * `upsertRun`, `upsertSpans` e `upsertAgentMetricsDaily` sao feitos para rodar na
  * mesma transacao: e o que garante que span sem run nunca exista e que a metrica do dia
  * enxergue o run recem gravado.
  */
@@ -225,6 +225,15 @@ function deriveStartedAt(input: UpsertRunInput): Date | null {
 export interface SpanInput {
   /** Chave de particao. Quando o passo nao informa, o worker herda o do run. */
   readonly startedAt: Date;
+  /**
+   * Posicao do passo dentro do evento de origem, e metade da identidade estavel do span
+   * (a outra metade e o `sourceEventId` do lote).
+   *
+   * Nao e `seq`. `seq` vem da origem, ordena a waterfall na tela e pode repetir ou faltar;
+   * `sourceIndex` e a ordem do passo no proprio payload do evento, deterministica para o
+   * mesmo evento e unica dentro dele.
+   */
+  readonly sourceIndex: number;
   readonly seq: number;
   readonly type: SpanType;
   readonly name: string;
@@ -242,43 +251,163 @@ export interface SpanInput {
   readonly metadata?: Record<string, unknown> | null;
 }
 
-export interface ReplaceSpansInput {
+export interface UpsertSpansInput {
   readonly tenantId: string;
   readonly runId: string;
   /** O `started_at` que `upsertRun` devolveu, nao o do evento. */
   readonly runStartedAt: Date;
+  /**
+   * `event_id` canonico do evento que originou estes spans.
+   *
+   * E o recorte do upsert: um evento so alcanca os spans que ele mesmo gravou antes.
+   * Passo de outro evento do mesmo run nunca e tocado.
+   */
+  readonly sourceEventId: string;
   readonly spans: readonly SpanInput[];
 }
 
+/** Linha ja gravada por este mesmo evento, localizada pela identidade. */
+interface ExistingSpanRow {
+  readonly id: string;
+  readonly source_index: number;
+  readonly started_at: Date;
+}
+
 /**
- * Troca todos os spans de um run.
+ * Grava os spans de um evento, sem tocar nos spans dos outros eventos do mesmo run.
  *
- * Apagar e regravar, em vez de inserir por cima, e o que faz reprocessar um evento nao
- * duplicar a waterfall do run detail. Span nao tem chave de negocio estavel vinda da
- * origem, entao nao ha `ON CONFLICT` possivel: `seq` e ordem dentro do run e pode mudar
- * entre duas normalizacoes do mesmo payload.
+ * Isto substitui a semantica de snapshot que existia antes (`replaceSpans`, que apagava
+ * todos os spans do run antes de inserir os do evento atual). Aquilo tinha uma
+ * consequencia grave: um `step.completed` atrasado, que carrega um passo so, apagava a
+ * waterfall inteira ja gravada pelo `run.finished`. Reordenacao entre eventos de um mesmo
+ * run e comum com concorrencia na fila e com retentativa, entao nao era caso raro.
  *
- * O DELETE carrega janela pelo mesmo motivo do `upsertRun`: sem recorte em `started_at`
- * ele varreria todas as particoes de `spans`.
+ * A identidade de um span e (tenant_id, run_id, source_event_id, source_index), criada
+ * pela migration 0012. Dela saem as duas garantias:
+ *
+ * 1. **evento atrasado so acrescenta.** O upsert procura apenas linhas do mesmo
+ *    `source_event_id`, entao passo de outro evento nunca entra no alcance
+ * 2. **reprocessar e sem efeito.** O mesmo evento produz o mesmo `source_index` para o
+ *    mesmo passo, entao a segunda passada atualiza a linha no lugar em vez de inserir
+ *
+ * **Por que o upsert e em logica de aplicacao e nao `ON CONFLICT`.** `spans` e
+ * particionada por `started_at`, e o Postgres exige a coluna de particao em toda
+ * restricao unica de tabela particionada. A unica existe (`spans_source_identity_key`) e
+ * carrega `started_at`, mas ele nao e estavel: passo sem instante proprio herda o do run,
+ * e o `started_at` do run e o do primeiro evento conhecido, nao o deste. Um `run.started`
+ * com instante anterior chegando entre duas passadas do mesmo evento muda a herança, o
+ * `ON CONFLICT` nao encontra a linha antiga e a waterfall duplica, que e exatamente o que
+ * o upsert existe para evitar. Procurar pela identidade sem prender o `started_at`, e
+ * mover a linha quando ele mudou, cobre os dois casos. O `UPDATE` atravessa particao
+ * quando preciso: o Postgres reescreve a linha na particao certa.
+ *
+ * A janela em `started_at` na busca existe pelo mesmo motivo do `upsertRun`: sem recorte,
+ * a consulta varreria todas as particoes de `spans`.
+ *
+ * **Span gravado antes da 0012 nao e apagado.** Ele tem `source_event_id` nulo, entao
+ * nenhum evento o alcanca, e ele continua aparecendo no run detail. A alternativa,
+ * limpar linha antiga que colidisse em `seq`, foi recusada: `seq` se repete entre passos
+ * de eventos diferentes, entao ela apagaria passo real de outro evento. Duplicar a
+ * waterfall de um run que exista dos dois lados da migration e reprocessado depois dela e
+ * melhor do que perder passo, e a janela para isso e o tempo de vida de um run.
+ *
+ * Devolve quantos spans o evento gravou, somando inseridos e atualizados.
  */
-export async function replaceSpans(sql: Sql, input: ReplaceSpansInput): Promise<number> {
-  await sql`
-    DELETE FROM spans
+export async function upsertSpans(sql: Sql, input: UpsertSpansInput): Promise<number> {
+  if (input.spans.length === 0) {
+    return 0;
+  }
+
+  const existing = await findSpansOfEvent(sql, input);
+  const toInsert: SpanInput[] = [];
+
+  for (const span of input.spans) {
+    const found = existing.get(span.sourceIndex);
+
+    if (found === undefined) {
+      toInsert.push(span);
+      continue;
+    }
+
+    // Uma ida ao banco por span atualizado. O caminho comum de um evento novo e o
+    // INSERT em lote logo abaixo; UPDATE so acontece em reprocessamento, que e raro e
+    // limitado ao numero de passos de um evento.
+    await updateSpan(sql, input, span, found);
+  }
+
+  if (toInsert.length > 0) {
+    await insertSpans(sql, input, toInsert);
+  }
+
+  return input.spans.length;
+}
+
+async function findSpansOfEvent(
+  sql: Sql,
+  input: UpsertSpansInput,
+): Promise<Map<number, ExistingSpanRow>> {
+  const rows = await sql<ExistingSpanRow[]>`
+    SELECT id, source_index, started_at
+    FROM spans
     WHERE tenant_id = ${input.tenantId}
       AND run_id = ${input.runId}
+      AND source_event_id = ${input.sourceEventId}
+      AND source_index IS NOT NULL
       AND started_at >= ${input.runStartedAt}::timestamptz
                         - make_interval(days => ${RUN_RESOLVE_WINDOW_DAYS})
       AND started_at <= ${input.runStartedAt}::timestamptz
                         + make_interval(days => ${RUN_RESOLVE_WINDOW_DAYS})
   `;
 
-  if (input.spans.length === 0) {
-    return 0;
-  }
+  return new Map(rows.map((row) => [row.source_index, row]));
+}
 
-  const rows = input.spans.map((span) => ({
+/**
+ * Atualiza um span ja gravado por este evento.
+ *
+ * A chave do `WHERE` e (tenant_id, id, started_at) porque a primaria de tabela
+ * particionada carrega a coluna de particao, e o `started_at` do `WHERE` e o **antigo**,
+ * o que localiza a linha. O novo entra no `SET` e pode mover a linha de particao.
+ */
+async function updateSpan(
+  sql: Sql,
+  input: UpsertSpansInput,
+  span: SpanInput,
+  existing: ExistingSpanRow,
+): Promise<void> {
+  await sql`
+    UPDATE spans SET
+      parent_span_id = ${span.parentSpanId ?? null},
+      seq            = ${span.seq},
+      type           = ${span.type}::span_type,
+      name           = ${span.name},
+      started_at     = ${span.startedAt},
+      duration_ms    = ${span.durationMs ?? null},
+      status         = ${span.status ?? null},
+      provider       = ${span.provider ?? null},
+      model          = ${span.model ?? null},
+      tokens_in      = ${span.tokensIn ?? 0},
+      tokens_out     = ${span.tokensOut ?? 0},
+      tokens_cached  = ${span.tokensCached ?? 0},
+      cost_usd       = ${span.costUsd ?? null},
+      payload_ref    = ${span.payloadRef ?? null},
+      metadata       = ${JSON.stringify(span.metadata ?? {})}::jsonb
+    WHERE tenant_id = ${input.tenantId}
+      AND id = ${existing.id}
+      AND started_at = ${existing.started_at}
+  `;
+}
+
+async function insertSpans(
+  sql: Sql,
+  input: UpsertSpansInput,
+  spans: readonly SpanInput[],
+): Promise<void> {
+  const rows = spans.map((span) => ({
     tenant_id: input.tenantId,
     run_id: input.runId,
+    source_event_id: input.sourceEventId,
+    source_index: span.sourceIndex,
     parent_span_id: span.parentSpanId ?? null,
     seq: span.seq,
     type: span.type,
@@ -297,8 +426,6 @@ export async function replaceSpans(sql: Sql, input: ReplaceSpansInput): Promise<
   }));
 
   await sql`INSERT INTO spans ${sql(rows)}`;
-
-  return rows.length;
 }
 
 export interface UpsertAgentMetricsDailyInput {

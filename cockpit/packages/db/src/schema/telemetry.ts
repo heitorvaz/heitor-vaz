@@ -176,6 +176,22 @@ export const spans = pgTable(
       .references(() => tenants.id, { onDelete: 'cascade' }),
     runId: uuid('run_id').notNull(),
     parentSpanId: uuid('parent_span_id'),
+    /**
+     * `event_id` canonico do evento que originou o span.
+     *
+     * Junto de `source_index` e a identidade estavel que permite upsert em vez de apagar
+     * e regravar a waterfall inteira a cada evento (migration 0012). Nulo apenas em span
+     * gravado antes dessa migration, que continua legivel e so nao participa do upsert.
+     */
+    sourceEventId: text('source_event_id'),
+    /**
+     * Posicao do passo dentro do evento de origem.
+     *
+     * Nao confundir com `seq`: `seq` vem da origem, ordena a waterfall e pode repetir ou
+     * faltar; `source_index` e a ordem no payload do evento, deterministica para o mesmo
+     * evento e unica dentro dele.
+     */
+    sourceIndex: integer('source_index'),
     /** Ordem do passo dentro do run, que e o que monta a waterfall do run detail. */
     seq: integer('seq').notNull().default(0),
     type: spanType('type').notNull(),
@@ -204,5 +220,12 @@ export const spans = pgTable(
     primaryKey({ columns: [table.id, table.startedAt] }),
     index('spans_tenant_run_seq_idx').on(table.tenantId, table.runId, table.seq),
     index('spans_tenant_started_idx').on(table.tenantId, table.startedAt),
+    // Rede de seguranca da identidade, nao o mecanismo do upsert: o `started_at` de um
+    // span pode mudar entre duas passadas do mesmo evento, entao `ON CONFLICT` contra
+    // ela nao daria idempotencia. O raciocinio inteiro esta na migration 0012 e em
+    // `upsertSpans`. Parcial porque span antigo nao tem identidade para defender.
+    uniqueIndex('spans_source_identity_key')
+      .on(table.tenantId, table.runId, table.sourceEventId, table.sourceIndex, table.startedAt)
+      .where(sql`${table.sourceEventId} IS NOT NULL`),
   ],
 );

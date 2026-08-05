@@ -73,15 +73,15 @@ export type {
 export {
   RUN_RESOLVE_WINDOW_DAYS,
   markEventProcessed,
-  replaceSpans,
   upsertAgentMetricsDaily,
   upsertRun,
+  upsertSpans,
 } from './repositories/telemetry';
 export type {
   AgentMetricsDailyRow,
   MarkEventProcessedInput,
-  ReplaceSpansInput,
   SpanInput,
+  UpsertSpansInput,
   UpsertAgentMetricsDailyInput,
   UpsertRunInput,
   UpsertedRun,

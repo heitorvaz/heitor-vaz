@@ -7,9 +7,9 @@ import { withTenantContext, withUserSession } from './context';
 import { withServiceRole } from './repositories/ingest';
 import {
   markEventProcessed,
-  replaceSpans,
   upsertAgentMetricsDaily,
   upsertRun,
+  upsertSpans,
 } from './repositories/telemetry';
 import type { UpsertRunInput } from './repositories/telemetry';
 import {
@@ -443,7 +443,7 @@ suite('idempotencia de reprocessamento', () => {
     expect(metrica.day).toBe(toIsoDate(atrasado.startedAt));
   });
 
-  it('replaceSpans regrava sem duplicar a waterfall', async () => {
+  it('upsertSpans reprocessado atualiza no lugar e nao duplica a waterfall', async () => {
     const tenant = await createTenant(sql);
     const agente = await createAgent(sql, { tenantId: tenant.id, key: 'sdr-spans' });
 
@@ -460,28 +460,188 @@ suite('idempotencia de reprocessamento', () => {
       }),
     );
 
-    const spans = [
-      { startedAt, seq: 0, type: 'llm' as const, name: 'gerar-resposta', tokensIn: 10 },
-      { startedAt, seq: 1, type: 'tool' as const, name: 'buscar-crm' },
-    ];
-
     const entrada = {
       tenantId: tenant.id,
       runId: run.id,
       runStartedAt: run.startedAt,
-      spans,
+      sourceEventId: 'evt-waterfall',
+      spans: [
+        {
+          startedAt,
+          sourceIndex: 0,
+          seq: 0,
+          type: 'llm' as const,
+          name: 'gerar-resposta',
+          tokensIn: 10,
+        },
+        { startedAt, sourceIndex: 1, seq: 1, type: 'tool' as const, name: 'buscar-crm' },
+      ],
     };
 
-    await withServiceRole(sql, (tx) => replaceSpans(tx, entrada));
-    await withServiceRole(sql, (tx) => replaceSpans(tx, entrada));
+    const primeira = await withServiceRole(sql, (tx) => upsertSpans(tx, entrada));
+    const segunda = await withServiceRole(sql, (tx) => upsertSpans(tx, entrada));
 
-    const linhas = await sql<{ total: string }[]>`
-      SELECT count(*)::text AS total
+    expect(primeira).toBe(2);
+    expect(segunda).toBe(2);
+
+    const linhas = await sql<{ name: string; tokens_in: number }[]>`
+      SELECT name, tokens_in
       FROM spans
+      WHERE tenant_id = ${tenant.id} AND run_id = ${run.id}
+      ORDER BY seq
+    `;
+
+    expect(linhas).toEqual([
+      { name: 'gerar-resposta', tokens_in: 10 },
+      { name: 'buscar-crm', tokens_in: 0 },
+    ]);
+  });
+
+  it('evento atrasado acrescenta o proprio span e nao apaga o dos outros eventos', async () => {
+    // A regressao que motivou a identidade estavel: com semantica de snapshot, este
+    // segundo lote apagava os dois spans do primeiro antes de gravar o seu.
+    const tenant = await createTenant(sql);
+    const agente = await createAgent(sql, { tenantId: tenant.id, key: 'sdr-atrasado' });
+
+    const startedAt = agora();
+
+    const run = await withServiceRole(sql, (tx) =>
+      upsertRun(tx, {
+        tenantId: tenant.id,
+        agentId: agente.id,
+        externalRunId: 'exec-atraso',
+        eventAt: startedAt,
+        status: 'success',
+        startedAt,
+      }),
+    );
+
+    const base = { tenantId: tenant.id, runId: run.id, runStartedAt: run.startedAt };
+
+    await withServiceRole(sql, (tx) =>
+      upsertSpans(tx, {
+        ...base,
+        sourceEventId: 'evt-fechamento',
+        spans: [
+          { startedAt, sourceIndex: 0, seq: 0, type: 'tool', name: 'buscar-crm' },
+          { startedAt, sourceIndex: 1, seq: 1, type: 'llm', name: 'resposta' },
+        ],
+      }),
+    );
+
+    const atrasado = {
+      ...base,
+      sourceEventId: 'evt-passo-solto',
+      spans: [
+        {
+          startedAt: new Date(startedAt.getTime() + 200),
+          sourceIndex: 0,
+          seq: 0,
+          type: 'tool' as const,
+          name: 'passo-atrasado',
+        },
+      ],
+    };
+
+    await withServiceRole(sql, (tx) => upsertSpans(tx, atrasado));
+    // Reprocessar o atrasado tambem nao mexe nos outros dois.
+    await withServiceRole(sql, (tx) => upsertSpans(tx, atrasado));
+
+    const nomes = await sql<{ name: string }[]>`
+      SELECT name FROM spans
+      WHERE tenant_id = ${tenant.id} AND run_id = ${run.id}
+      ORDER BY name
+    `;
+
+    expect(nomes.map((linha) => linha.name)).toEqual(['buscar-crm', 'passo-atrasado', 'resposta']);
+  });
+
+  it('span cujo started_at muda entre duas passadas e movido, nao duplicado', async () => {
+    // O caso que impede `ON CONFLICT`: passo sem instante proprio herda o do run, e o
+    // `started_at` do run pode recuar quando um `run.started` mais antigo chega no meio.
+    // A identidade nao depende do `started_at`, entao a segunda passada acha a linha e a
+    // move em vez de inserir uma segunda.
+    const tenant = await createTenant(sql);
+    const agente = await createAgent(sql, { tenantId: tenant.id, key: 'sdr-movido' });
+
+    const depois = agora();
+    const antes = new Date(depois.getTime() - 5_000);
+
+    const run = await withServiceRole(sql, (tx) =>
+      upsertRun(tx, {
+        tenantId: tenant.id,
+        agentId: agente.id,
+        externalRunId: 'exec-movido',
+        eventAt: depois,
+        status: 'success',
+        startedAt: depois,
+      }),
+    );
+
+    const lote = (startedAt: Date): Parameters<typeof upsertSpans>[1] => ({
+      tenantId: tenant.id,
+      runId: run.id,
+      runStartedAt: startedAt,
+      sourceEventId: 'evt-heranca',
+      spans: [{ startedAt, sourceIndex: 0, seq: 0, type: 'tool', name: 'passo-herdado' }],
+    });
+
+    await withServiceRole(sql, (tx) => upsertSpans(tx, lote(depois)));
+    await withServiceRole(sql, (tx) => upsertSpans(tx, lote(antes)));
+
+    const linhas = await sql<{ started_at: Date }[]>`
+      SELECT started_at FROM spans
       WHERE tenant_id = ${tenant.id} AND run_id = ${run.id}
     `;
 
-    expect(linhas[0]?.total).toBe('2');
+    expect(linhas).toHaveLength(1);
+    expect(linhas[0]?.started_at.getTime()).toBe(antes.getTime());
+  });
+
+  it('span gravado antes da identidade continua legivel e fora do alcance do upsert', async () => {
+    // Linha anterior a migration 0012: `source_event_id` nulo. Nenhum evento a alcanca,
+    // entao ela nao e apagada nem sobrescrita, e continua na waterfall do run detail.
+    const tenant = await createTenant(sql);
+    const agente = await createAgent(sql, { tenantId: tenant.id, key: 'sdr-legado' });
+
+    const startedAt = agora();
+
+    const run = await withServiceRole(sql, (tx) =>
+      upsertRun(tx, {
+        tenantId: tenant.id,
+        agentId: agente.id,
+        externalRunId: 'exec-legado',
+        eventAt: startedAt,
+        status: 'success',
+        startedAt,
+      }),
+    );
+
+    await sql`
+      INSERT INTO spans (tenant_id, run_id, seq, type, name, started_at)
+      VALUES (${tenant.id}, ${run.id}, 0, 'tool', 'passo-antigo', ${startedAt})
+    `;
+
+    await withServiceRole(sql, (tx) =>
+      upsertSpans(tx, {
+        tenantId: tenant.id,
+        runId: run.id,
+        runStartedAt: run.startedAt,
+        sourceEventId: 'evt-novo',
+        spans: [{ startedAt, sourceIndex: 0, seq: 0, type: 'llm', name: 'passo-novo' }],
+      }),
+    );
+
+    const linhas = await sql<{ name: string; source_event_id: string | null }[]>`
+      SELECT name, source_event_id FROM spans
+      WHERE tenant_id = ${tenant.id} AND run_id = ${run.id}
+      ORDER BY name
+    `;
+
+    expect(linhas).toEqual([
+      { name: 'passo-antigo', source_event_id: null },
+      { name: 'passo-novo', source_event_id: 'evt-novo' },
+    ]);
   });
 
   it('markEventProcessed fecha o evento e recusa id de outro tenant', async () => {
@@ -556,11 +716,12 @@ suite('isolamento da telemetria entre tenants', () => {
           startedAt,
         });
 
-        await replaceSpans(tx, {
+        await upsertSpans(tx, {
           tenantId: par.tenantId,
           runId: run.id,
           runStartedAt: run.startedAt,
-          spans: [{ startedAt, seq: 0, type: 'llm', name: 'passo' }],
+          sourceEventId: 'evt-iso',
+          spans: [{ startedAt, sourceIndex: 0, seq: 0, type: 'llm', name: 'passo' }],
         });
 
         await upsertAgentMetricsDaily(tx, { ...par, day: dia });
@@ -598,6 +759,68 @@ suite('isolamento da telemetria entre tenants', () => {
     expect(alcanceDeBruno.length).toBeGreaterThan(0);
   });
 
+  it('upsert de span de um tenant nao alcanca o span do outro, mesmo com a mesma identidade', async () => {
+    // O recorte por tenant e explicito no repositorio porque o worker entra por
+    // `withServiceRole`, que ignora RLS (CLAUDE.md secao 4, regra 1). Aqui os dois lados
+    // usam o mesmo `source_event_id` e o mesmo `run_id` de proposito: se o filtro por
+    // tenant sumir do upsert, o tenant beta sobrescreve o span do alfa.
+    const [alfa, beta] = await Promise.all([createTenant(sql), createTenant(sql)]);
+    const [ana, bruno] = await Promise.all([createUser(sql), createUser(sql)]);
+
+    await createMembership(sql, { tenantId: alfa.id, userId: ana.id, role: 'admin' });
+    await createMembership(sql, { tenantId: beta.id, userId: bruno.id, role: 'admin' });
+
+    const agenteAlfa = await createAgent(sql, { tenantId: alfa.id, key: 'sdr-alfa-span' });
+    const startedAt = agora();
+
+    const run = await withServiceRole(sql, (tx) =>
+      upsertRun(tx, {
+        tenantId: alfa.id,
+        agentId: agenteAlfa.id,
+        externalRunId: 'exec-span-iso',
+        eventAt: startedAt,
+        status: 'success',
+        startedAt,
+      }),
+    );
+
+    await withServiceRole(sql, (tx) =>
+      upsertSpans(tx, {
+        tenantId: alfa.id,
+        runId: run.id,
+        runStartedAt: run.startedAt,
+        sourceEventId: 'evt-compartilhado',
+        spans: [{ startedAt, sourceIndex: 0, seq: 0, type: 'llm', name: 'passo-do-alfa' }],
+      }),
+    );
+
+    await withServiceRole(sql, (tx) =>
+      upsertSpans(tx, {
+        tenantId: beta.id,
+        runId: run.id,
+        runStartedAt: run.startedAt,
+        sourceEventId: 'evt-compartilhado',
+        spans: [{ startedAt, sourceIndex: 0, seq: 0, type: 'llm', name: 'passo-do-beta' }],
+      }),
+    );
+
+    const doAlfa = await sql<{ name: string }[]>`
+      SELECT name FROM spans WHERE tenant_id = ${alfa.id} AND run_id = ${run.id}
+    `;
+
+    expect(doAlfa).toEqual([{ name: 'passo-do-alfa' }]);
+
+    // E a leitura confirma pelo outro lado: Bruno nao alcanca nada do alfa.
+    const vistosPorBruno = await withUserSession(
+      sql,
+      bruno.id,
+      async (tx) =>
+        tx<{ tenant_id: string }[]>`SELECT tenant_id FROM spans WHERE run_id = ${run.id}`,
+    );
+
+    expect(vistosPorBruno.every((linha) => linha.tenant_id === beta.id)).toBe(true);
+  });
+
   it('member so enxerga run e metrica de agente ao qual tem acesso', async () => {
     const tenant = await createTenant(sql);
     const member = await createUser(sql);
@@ -623,11 +846,12 @@ suite('isolamento da telemetria entre tenants', () => {
           startedAt,
         });
 
-        await replaceSpans(tx, {
+        await upsertSpans(tx, {
           tenantId: tenant.id,
           runId: run.id,
           runStartedAt: run.startedAt,
-          spans: [{ startedAt, seq: 0, type: 'llm', name: 'passo' }],
+          sourceEventId: `evt-${agentId}`,
+          spans: [{ startedAt, sourceIndex: 0, seq: 0, type: 'llm', name: 'passo' }],
         });
 
         await upsertAgentMetricsDaily(tx, { tenantId: tenant.id, agentId, day: dia });

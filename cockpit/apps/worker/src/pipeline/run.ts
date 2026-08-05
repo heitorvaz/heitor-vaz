@@ -176,6 +176,13 @@ export interface BuildSpansInput {
  * O passo sem `started_at` herda o do run: `started_at` e chave de particao em `spans`
  * tambem, entao nao existe span sem ela, e o unico instante conhecido e confiavel do
  * passo e o do run que o contem.
+ *
+ * `sourceIndex` e a posicao do passo dentro deste evento e e metade da identidade estavel
+ * do span (a outra metade e o `event_id`, que o pipeline passa para `upsertSpans`). Ela
+ * nao pode sair de `seq`: `seq` vem da origem e pode repetir entre dois passos do mesmo
+ * evento, e ai dois passos diferentes disputariam a mesma identidade e um sumiria. A
+ * posicao no payload e deterministica para o mesmo evento e unica dentro dele, que e o
+ * que a identidade pede.
  */
 export function buildSpans(input: BuildSpansInput): readonly SpanInput[] {
   return stepsOfEvent(input.event).map((step, index) => ({
@@ -183,6 +190,7 @@ export function buildSpans(input: BuildSpansInput): readonly SpanInput[] {
       step.started_at === undefined
         ? input.runStartedAt
         : parseInstant(step.started_at, 'step.started_at'),
+    sourceIndex: index,
     // A ordem de chegada e o desempate quando a origem nao numera os passos.
     seq: step.seq ?? index,
     type: step.type,

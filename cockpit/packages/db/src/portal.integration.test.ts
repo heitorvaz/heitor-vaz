@@ -12,7 +12,7 @@ import {
   listPortalAgents,
   listRuns,
 } from './repositories/portal';
-import { replaceSpans, upsertAgentMetricsDaily, upsertRun } from './repositories/telemetry';
+import { upsertAgentMetricsDaily, upsertRun, upsertSpans } from './repositories/telemetry';
 import {
   cleanupCreated,
   contextFor,
@@ -89,13 +89,15 @@ async function semearRun(seed: RunSeed): Promise<{ runId: string; startedAt: Dat
       errorMessage: seed.errorMessage ?? null,
     });
 
-    await replaceSpans(tx, {
+    await upsertSpans(tx, {
       tenantId: seed.tenantId,
       runId: run.id,
       runStartedAt: run.startedAt,
+      sourceEventId: `evt_${randomUUID()}`,
       spans: [
         {
           startedAt: run.startedAt,
+          sourceIndex: 0,
           seq: 0,
           type: 'llm',
           name: 'qualificacao',
@@ -109,6 +111,7 @@ async function semearRun(seed: RunSeed): Promise<{ runId: string; startedAt: Dat
         },
         {
           startedAt: new Date(run.startedAt.getTime() + 900),
+          sourceIndex: 1,
           seq: 1,
           type: 'tool',
           name: 'consulta_crm',

@@ -85,6 +85,13 @@
       "when": 1785510462889,
       "tag": "0011_function_search_path",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1785510522889,
+      "tag": "0012_span_source_identity",
+      "breakpoints": true
     }
   ]
 }
