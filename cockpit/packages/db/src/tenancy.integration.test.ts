@@ -4,7 +4,7 @@ import { createConnection } from './client';
 import { databaseAvailable } from './testing/database-available';
 import { withTenantContext, withUserSession } from './context';
 import { listAgents, listUserTeamIds } from './repositories/agents';
-import { listAuditLog } from './repositories/audit';
+import { listAuditLog, writeAuditLog } from './repositories/audit';
 import { MaxAdminsReachedError, inviteMember } from './repositories/memberships';
 import { NotStartuStaffError, startImpersonation } from './repositories/impersonation';
 import {
@@ -300,6 +300,45 @@ suite('impersonation', () => {
     const vistos = await withTenantContext(sql, contexto, (tx) => listAgents(tx, contexto));
 
     expect(vistos.map((a) => a.key)).toEqual(['do-cliente']);
+  });
+});
+
+suite('audit_log aceita escrita de quem nao pode le-lo', () => {
+  it('member registra acao mesmo sem direito de ler a auditoria', async () => {
+    const tenant = await createTenant(sql);
+    const member = await createUser(sql);
+
+    await createMembership(sql, { tenantId: tenant.id, userId: member.id, role: 'member' });
+
+    const contexto = contextFor({ tenantId: tenant.id, userId: member.id, role: 'member' });
+
+    // Escrever auditoria e ler auditoria sao permissoes opostas: `audit_log_read` so
+    // libera admin e StartU, e `audit_log_insert` libera qualquer sessao autenticada,
+    // porque toda acao mutante precisa conseguir registrar. Um INSERT com RETURNING
+    // passaria tambem pela policy de leitura e faria a gravacao falhar exatamente para
+    // quem nao e admin, que e o defeito que este teste fixa.
+    await expect(
+      withTenantContext(sql, contexto, (tx) =>
+        writeAuditLog(tx, contexto, {
+          action: 'teste.acao_de_member',
+          targetType: 'teste',
+          after: { origem: 'teste' },
+        }),
+      ),
+    ).resolves.toBeUndefined();
+
+    const gravados = await sql<{ total: string }[]>`
+      SELECT count(*)::text AS total
+      FROM audit_log
+      WHERE tenant_id = ${tenant.id} AND action = 'teste.acao_de_member'
+    `;
+
+    expect(gravados[0]?.total).toBe('1');
+
+    // E o member continua sem enxergar a auditoria, que e o comportamento correto.
+    const lidos = await withTenantContext(sql, contexto, (tx) => listAuditLog(tx, contexto));
+
+    expect(lidos).toHaveLength(0);
   });
 });
 

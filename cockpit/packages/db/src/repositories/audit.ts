@@ -39,23 +39,50 @@ export interface AuditEntry {
   readonly after?: AuditDiff | null;
   /** Sobrescreve o tenant alvo. Usado em acao cross-tenant da StartU. */
   readonly tenantId?: string | null;
+  /**
+   * Sobrescreve o ator. Null e o caso de acao automatica, sem pessoa por tras.
+   *
+   * Existe para o job diario do catalogo de precos, que muda dado global sem agir em
+   * nome de ninguem. Sem isto ele teria de emprestar o id de alguem da StartU, e a
+   * auditoria passaria a atribuir a uma pessoa uma mudanca que ela nao fez.
+   */
+  readonly actorId?: string | null;
   readonly actorType?: AuditActorType;
 }
 
+/**
+ * Grava a entrada.
+ *
+ * **Sem `RETURNING`, e isso e a correcao de um defeito real.** Um INSERT com RETURNING
+ * passa tambem pela policy de SELECT da tabela, e `audit_log_read` so libera leitura para
+ * admin do tenant e para a StartU (migration 0002). Com o RETURNING, portanto, escrever
+ * auditoria exigia poder **ler** auditoria, e qualquer acao registravel por um member ou
+ * por um viewer falhava com "new row violates row-level security policy" no momento de
+ * auditar, e nao no momento de agir.
+ *
+ * Ate aqui nada tinha disparado o defeito porque toda acao mutante existente era de
+ * admin, de staff ou do papel de servico. O export de custos e a primeira acao registrada
+ * que um member pode executar, e foi ela que revelou o problema.
+ *
+ * Acoplar o direito de escrever ao de ler e o erro de fundo: sao permissoes opostas. Sem
+ * o RETURNING a confirmacao vem da contagem de linhas afetadas, que nao passa por policy
+ * de leitura nenhuma, e nenhum chamador precisava do id.
+ */
 export async function writeAuditLog(
   tx: TransactionSql,
   context: TenantContext,
   entry: AuditEntry,
-): Promise<{ id: string }> {
+): Promise<void> {
   const actorType: AuditActorType = entry.actorType ?? (context.isStartuStaff ? 'startu' : 'user');
   const tenantId = entry.tenantId === undefined ? context.tenantId : entry.tenantId;
+  const actorId = entry.actorId === undefined ? context.userId : entry.actorId;
 
-  const rows = await tx<{ id: string }[]>`
+  const result = await tx`
     INSERT INTO audit_log (tenant_id, actor_type, actor_id, action, target_type, target_id, before, after, ip)
     VALUES (
       ${tenantId},
       ${actorType},
-      ${context.userId},
+      ${actorId},
       ${entry.action},
       ${entry.targetType ?? null},
       ${entry.targetId ?? null},
@@ -63,16 +90,14 @@ export async function writeAuditLog(
       ${entry.after === undefined || entry.after === null ? null : tx.json(entry.after)},
       ${context.ip ?? null}
     )
-    RETURNING id
   `;
 
-  const row = rows[0];
-
-  if (row === undefined) {
+  // A policy de INSERT pode recusar a linha em silencio, sem lancar. Acao mutante que nao
+  // deixa rastro e pior do que acao que falha, entao aqui ela falha (CLAUDE.md secao 4,
+  // regra 4).
+  if (result.count !== 1) {
     throw new Error('audit_log nao registrou a acao.');
   }
-
-  return row;
 }
 
 export interface SystemAuditEntry {
