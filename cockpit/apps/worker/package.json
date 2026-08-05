@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "dotenv -e ../../.env -- tsx watch src/index.ts",
+    "sync:pricing": "dotenv -e ../../.env -- tsx src/jobs/run-model-pricing-sync.ts",
     "build": "tsup src/index.ts --format esm --target node22 --clean",
     "start": "node dist/index.js",
     "typecheck": "tsc --noEmit",
