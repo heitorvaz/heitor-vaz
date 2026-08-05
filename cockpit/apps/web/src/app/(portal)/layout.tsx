@@ -8,14 +8,15 @@ import { EmptyState } from '@/components/ui/empty-state';
 /**
  * Shell do portal do cliente.
  *
- * A navegacao lista apenas o que o PR 7 entregou. Item de menu apontando para tela que
- * nao existe e promessa quebrada na primeira visita, entao Custos, Alertas, Time e
- * Conexoes entram junto com os PRs que os constroem.
+ * A navegacao lista apenas o que ja existe. Item de menu apontando para tela que nao
+ * existe e promessa quebrada na primeira visita, entao Alertas, Time e Conexoes entram
+ * junto com os PRs que os constroem.
  */
 
 const NAV = [
   { href: '/', label: 'Visao geral' },
   { href: '/agentes', label: 'Agentes' },
+  { href: '/custos', label: 'Custos' },
 ] as const;
 
 /**
