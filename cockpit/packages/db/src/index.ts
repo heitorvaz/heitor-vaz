@@ -25,6 +25,34 @@ export {
 } from './repositories/impersonation';
 export type { StartImpersonationInput } from './repositories/impersonation';
 export {
+  assertStartuStaff,
+  createModelPrice,
+  findStartuStaffFlag,
+  findTenantName,
+  inviteFirstAdmin,
+  listConsoleTenants,
+  listModelPricing,
+  listParsingErrors,
+  listUnpricedModels,
+  provisionTenant,
+  withConsoleSession,
+} from './repositories/console';
+export type {
+  ConsoleContext,
+  ConsolePeriodInput,
+  ConsoleTenantRow,
+  ConsoleTenantTotals,
+  ConsoleTenantsView,
+  CreateModelPriceInput,
+  FirstAdminOutcome,
+  ModelPriceRow,
+  ParsingErrorRow,
+  ProvisionTenantInput,
+  ProvisionedTenant,
+  UnpricedModelRow,
+  UnpricedQueue,
+} from './repositories/console';
+export {
   INGEST_DB_ROLE,
   createIngestKey,
   findIngestKeyByPrefix,
