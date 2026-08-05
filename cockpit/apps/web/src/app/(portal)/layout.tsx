@@ -56,7 +56,7 @@ export default async function PortalLayout({ children }: { children: React.React
 
   return (
     <div className="min-h-screen">
-      <ImpersonationBanner context={session.tenant} />
+      <ImpersonationBanner context={session.tenant} tenantName={session.tenantName} />
 
       <header className="bg-surface sticky top-0 z-10 border-b">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-8 gap-y-3 px-6 py-3">

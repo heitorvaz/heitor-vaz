@@ -1,5 +1,5 @@
 import { headers } from 'next/headers';
-import { listMembershipsForUser } from '@cockpit/db';
+import { findStartuStaffFlag, findTenantName, listMembershipsForUser } from '@cockpit/db';
 import type { TenantContext } from '@cockpit/db';
 import { getSql } from './db';
 import { getSessionUser, readTenantCookies, resolveTenantContext } from './auth/session';
@@ -18,6 +18,8 @@ export type PortalCaller = ReturnType<typeof createCaller>;
 export interface PortalSession {
   readonly user: { readonly id: string; readonly email: string };
   readonly tenant: TenantContext;
+  /** Nome do tenant, para o banner de impersonation nao mostrar um uuid a um humano. */
+  readonly tenantName: string | null;
   readonly caller: PortalCaller;
 }
 
@@ -38,17 +40,22 @@ export async function resolvePortalSession(): Promise<PortalSession | PortalSess
   }
 
   const sql = getSql();
-  const memberships = await listMembershipsForUser(sql, user.id);
-  const cookies = await readTenantCookies();
-  const requestHeaders = await headers();
+
+  const [memberships, ehStaff, cookies, requestHeaders] = await Promise.all([
+    listMembershipsForUser(sql, user.id),
+    // A partir do PR 11 o portal le `is_startu_staff` de verdade. Isso nao amplia acesso
+    // sozinho: sem membership e sem impersonation ativa, `resolveTenantContext` continua
+    // devolvendo null e o staff ve o mesmo aviso de conta sem vinculo. O que muda e que
+    // a impersonation iniciada no console passa a resolver para um contexto valido.
+    findStartuStaffFlag(sql, user.id),
+    readTenantCookies(),
+    headers(),
+  ]);
 
   const tenant = resolveTenantContext({
     user,
     memberships,
-    // `is_startu_staff` mora em `users` e o console cross-tenant so entra no PR 11.
-    // Ate la o portal trata todo mundo como membro do proprio tenant, que e o caminho
-    // conservador: nunca conceder acesso mais amplo do que o PR entregou.
-    isStartuStaff: false,
+    isStartuStaff: ehStaff,
     requestedTenantId: cookies.tenantId,
     impersonating: cookies.impersonating,
     ip: requestHeaders.get('x-forwarded-for')?.split(',')[0]?.trim() ?? null,
@@ -61,6 +68,9 @@ export async function resolvePortalSession(): Promise<PortalSession | PortalSess
   return {
     user,
     tenant,
+    // Uma consulta a mais so quando ela muda alguma coisa na tela: fora da
+    // impersonation o nome do tenant nao aparece em lugar nenhum do shell.
+    tenantName: tenant.impersonating ? await findTenantName(sql, user.id, tenant.tenantId) : null,
     caller: createCaller({ headers: requestHeaders, tenant }),
   };
 }

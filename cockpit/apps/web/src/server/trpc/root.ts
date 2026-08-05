@@ -1,6 +1,7 @@
 import { resolveBrand } from '@cockpit/core/brand';
 import { createCallerFactory, createTrpcRouter, publicProcedure } from './trpc';
 import { portalRouter } from './routers/portal';
+import { consoleRouter } from './routers/console';
 
 export const appRouter = createTrpcRouter({
   health: createTrpcRouter({
@@ -10,6 +11,7 @@ export const appRouter = createTrpcRouter({
     })),
   }),
   portal: portalRouter,
+  console: consoleRouter,
 });
 
 export type AppRouter = typeof appRouter;
