@@ -60,14 +60,30 @@ const PERIODO = {
  */
 const tenantsProvisionados: string[] = [];
 
+/**
+ * Atores desta suite, para limpar a auditoria de acao global.
+ *
+ * `model_pricing` e catalogo sem tenant, entao o `audit_log` dela nasce com `tenant_id`
+ * nulo e a limpeza por tenant nao alcanca. Sem esta lista as linhas ficariam no banco
+ * compartilhado pelas outras suites.
+ */
+const atores: string[] = [];
+
 afterAll(async () => {
   if (temBanco) {
-    if (tenantsProvisionados.length > 0) {
-      await sql.begin(async (tx) => {
-        await tx.unsafe('SET LOCAL ROLE cockpit_maintenance');
-        await tx`DELETE FROM audit_log WHERE tenant_id = ANY(${tenantsProvisionados})`;
-      });
+    await sql.begin(async (tx) => {
+      await tx.unsafe('SET LOCAL ROLE cockpit_maintenance');
 
+      if (tenantsProvisionados.length > 0) {
+        await tx`DELETE FROM audit_log WHERE tenant_id = ANY(${tenantsProvisionados})`;
+      }
+
+      if (atores.length > 0) {
+        await tx`DELETE FROM audit_log WHERE tenant_id IS NULL AND actor_id = ANY(${atores})`;
+      }
+    });
+
+    if (tenantsProvisionados.length > 0) {
       await sql`DELETE FROM tenants WHERE id = ANY(${tenantsProvisionados})`;
     }
 
@@ -179,6 +195,19 @@ suite('provisionamento pelo console', () => {
     expect(provisionamento?.target_id).toBe(criado.id);
     expect(provisionamento?.actor_type).toBe('startu');
     expect(provisionamento?.actor_id).toBe(staff.id);
+    expect(provisionamento?.ip).toBe('203.0.113.7');
+
+    // O diff precisa ser consultavel no banco, e nao um texto JSON dentro de uma coluna
+    // jsonb. `after->>'slug'` so responde se o valor tiver entrado como objeto, e a
+    // regra 4 do CLAUDE.md pede o diff, nao uma string opaca com cara de diff.
+    const diff = await sql<{ tipo: string; slug: string | null }[]>`
+      SELECT jsonb_typeof(after) AS tipo, after->>'slug' AS slug
+      FROM audit_log
+      WHERE tenant_id = ${criado.id} AND action = 'tenant.provisioned'
+    `;
+
+    expect(diff[0]?.tipo).toBe('object');
+    expect(diff[0]?.slug).toBe(slug);
   });
 
   it('conta inexistente nao vira usuario fantasma: o tenant nasce sem admin e diz isso', async () => {
@@ -251,6 +280,8 @@ suite('catalogo de precos pelo console', () => {
   it('cadastra vigencia nova, fecha a anterior e nao toca em custo ja calculado', async () => {
     const staff = await createUser(sql, { isStartuStaff: true });
     const modelo = `modelo-teste-${staff.id.slice(0, 8)}`;
+
+    atores.push(staff.id);
 
     const antigo = await withConsoleSession(sql, { userId: staff.id }, (tx, ctx) =>
       createModelPrice(tx, ctx, {
@@ -504,10 +535,11 @@ async function auditoriaDo(tenantId: string): Promise<
     target_id: string | null;
     actor_type: string;
     actor_id: string | null;
+    ip: string | null;
   }[]
 > {
   return sql`
-    SELECT action, tenant_id, target_id, actor_type::text AS actor_type, actor_id
+    SELECT action, tenant_id, target_id, actor_type::text AS actor_type, actor_id, host(ip) AS ip
     FROM audit_log
     WHERE tenant_id = ${tenantId}
     ORDER BY at

@@ -6,16 +6,37 @@ import type { TenantContext } from '../context';
  *
  * Toda acao mutante grava, sem excecao (CLAUDE.md secao 4, regra 4). A tabela e
  * imutavel por trigger, entao nao ha update nem delete aqui de proposito.
+ *
+ * Nota sobre `before` e `after`: o objeto vai **cru** para a interpolacao, e nunca
+ * `JSON.stringify` dele. O driver ja serializa o valor de acordo com o tipo da coluna,
+ * entao serializar antes produzia dupla codificacao: a coluna e `jsonb`, mas o conteudo
+ * virava uma **string** JSON dentro dela. `jsonb_typeof(after)` respondia `string` e
+ * `after->>'slug'` respondia nulo, ou seja, o diff existia e nao era consultavel.
  */
 
 export type AuditActorType = 'user' | 'startu' | 'system' | 'api_key';
+
+/** Valor que cabe em `jsonb` sem perder informacao no caminho. */
+export type AuditValue =
+  string | number | boolean | null | AuditValue[] | { [key: string]: AuditValue };
+
+/**
+ * Diff gravado no log.
+ *
+ * O tipo e um objeto JSON, e nao `unknown`, por duas razoes praticas. A primeira e que
+ * `before` e `after` sao colunas `jsonb` e precisam continuar consultaveis: uma
+ * auditoria em que `after->>'slug'` devolve nulo nao serve para investigar nada. A
+ * segunda e que `unknown` deixava passar valor que nao sobrevive a serializacao, como
+ * `undefined` no meio do objeto, que sumiria em silencio.
+ */
+export type AuditDiff = { [key: string]: AuditValue };
 
 export interface AuditEntry {
   readonly action: string;
   readonly targetType?: string | null;
   readonly targetId?: string | null;
-  readonly before?: unknown;
-  readonly after?: unknown;
+  readonly before?: AuditDiff | null;
+  readonly after?: AuditDiff | null;
   /** Sobrescreve o tenant alvo. Usado em acao cross-tenant da StartU. */
   readonly tenantId?: string | null;
   readonly actorType?: AuditActorType;
@@ -38,8 +59,8 @@ export async function writeAuditLog(
       ${entry.action},
       ${entry.targetType ?? null},
       ${entry.targetId ?? null},
-      ${entry.before === undefined ? null : JSON.stringify(entry.before)},
-      ${entry.after === undefined ? null : JSON.stringify(entry.after)},
+      ${entry.before === undefined || entry.before === null ? null : tx.json(entry.before)},
+      ${entry.after === undefined || entry.after === null ? null : tx.json(entry.after)},
       ${context.ip ?? null}
     )
     RETURNING id
