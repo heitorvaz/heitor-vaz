@@ -1,0 +1,52 @@
+{
+  "data": [
+    {
+      "id": 10022,
+      "finished": false,
+      "mode": "trigger",
+      "retryOf": null,
+      "retrySuccessId": null,
+      "status": "running",
+      "startedAt": "2026-07-27T14:04:40.000Z",
+      "stoppedAt": null,
+      "workflowId": "vXhLstVdSVQ4bDdI",
+      "waitTill": null,
+      "customData": {},
+      "data": {
+        "startData": {},
+        "resultData": {
+          "runData": {
+            "Schedule Trigger": [
+              {
+                "startTime": 1785161080000,
+                "executionTime": 3,
+                "executionIndex": 0,
+                "source": [],
+                "executionStatus": "success",
+                "data": {
+                  "main": [
+                    [
+                      {
+                        "json": {
+                          "timestamp": "2026-07-27T14:04:40.000Z"
+                        }
+                      }
+                    ]
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "executionData": {
+          "contextData": {},
+          "nodeExecutionStack": [],
+          "metadata": {},
+          "waitingExecution": {},
+          "waitingExecutionSource": {}
+        }
+      }
+    }
+  ],
+  "nextCursor": null
+}

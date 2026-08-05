@@ -1,0 +1,17 @@
+{
+  "data": [
+    {
+      "id": 10019,
+      "finished": true,
+      "mode": "manual",
+      "retryOf": null,
+      "retrySuccessId": null,
+      "startedAt": "2026-07-27T12:58:05.400Z",
+      "stoppedAt": "2026-07-27T12:58:07.050Z",
+      "workflowId": "Kq7Zt3NmPr1XbC9d",
+      "waitTill": null,
+      "data": "{\"startData\":{},\"resultData\":{\"runData\":{\"When clicking 'Execute workflow'\":[{\"startTime\":1785157085400,\"executionTime\":1,\"source\":[],\"executionStatus\":\"success\",\"data\":{\"main\":[[{\"json\":{}}]]}}],\"Resumo diario\":[{\"startTime\":1785157086100,\"executionTime\":940,\"source\":[{\"previousNode\":\"When clicking 'Execute workflow'\"}],\"executionStatus\":\"success\",\"data\":{\"main\":[[{\"json\":{\"resumo\":\"12 conversas, 3 reunioes agendadas\"}}]]}}]},\"lastNodeExecuted\":\"Resumo diario\"},\"executionData\":{\"contextData\":{},\"nodeExecutionStack\":[],\"metadata\":{},\"waitingExecution\":{},\"waitingExecutionSource\":{}}}"
+    }
+  ],
+  "nextCursor": null
+}

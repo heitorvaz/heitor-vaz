@@ -11,6 +11,7 @@ export * from './money';
 export * from './event/schema';
 export * from './normalize/index';
 export * from './masking/index';
+export * from './secret';
 export * from './storage/index';
 export * from './pricing/types';
 export { resolveFxRate, resolveModelPricing, toIsoDate } from './pricing/catalog';

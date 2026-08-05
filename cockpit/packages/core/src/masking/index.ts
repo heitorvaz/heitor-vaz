@@ -8,3 +8,4 @@
 export * from './patterns';
 export * from './mask';
 export * from './columns';
+export * from './event-mode';

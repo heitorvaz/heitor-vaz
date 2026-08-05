@@ -1,0 +1,276 @@
+{
+  "data": [
+    {
+      "id": 10021,
+      "finished": true,
+      "mode": "webhook",
+      "retryOf": null,
+      "retrySuccessId": null,
+      "status": "success",
+      "startedAt": "2026-07-27T14:03:02.100Z",
+      "stoppedAt": "2026-07-27T14:03:11.220Z",
+      "workflowId": "vXhLstVdSVQ4bDdI",
+      "waitTill": null,
+      "customData": {
+        "lead_qualificado": "true",
+        "score_bant": "78"
+      },
+      "data": {
+        "startData": {},
+        "resultData": {
+          "runData": {
+            "Webhook": [
+              {
+                "hints": [],
+                "startTime": 1785160982100,
+                "executionTime": 4,
+                "executionIndex": 0,
+                "source": [],
+                "executionStatus": "success",
+                "data": {
+                  "main": [
+                    [
+                      {
+                        "json": {
+                          "headers": {
+                            "content-type": "application/json"
+                          },
+                          "body": {
+                            "telefone": "+55 11 98888-7777",
+                            "mensagem": "Quero falar com um consultor"
+                          }
+                        },
+                        "pairedItem": {
+                          "item": 0
+                        }
+                      }
+                    ]
+                  ]
+                }
+              }
+            ],
+            "Consulta CRM": [
+              {
+                "startTime": 1785160982520,
+                "executionTime": 410,
+                "executionIndex": 1,
+                "source": [
+                  {
+                    "previousNode": "Webhook"
+                  }
+                ],
+                "executionStatus": "success",
+                "data": {
+                  "main": [
+                    [
+                      {
+                        "json": {
+                          "conta_id": "acc_5512",
+                          "estagio": "novo"
+                        },
+                        "pairedItem": {
+                          "item": 0
+                        }
+                      }
+                    ]
+                  ]
+                }
+              }
+            ],
+            "Qualificacao BANT": [
+              {
+                "startTime": 1785160983010,
+                "executionTime": 2200,
+                "executionIndex": 2,
+                "source": [
+                  {
+                    "previousNode": "Consulta CRM"
+                  }
+                ],
+                "executionStatus": "success",
+                "data": {
+                  "main": [
+                    [
+                      {
+                        "json": {
+                          "score_bant": 78,
+                          "resumo": "Orcamento aprovado, decisor identificado"
+                        },
+                        "pairedItem": {
+                          "item": 0
+                        }
+                      }
+                    ]
+                  ]
+                }
+              }
+            ],
+            "Responder": [
+              {
+                "startTime": 1785160990900,
+                "executionTime": 318,
+                "executionIndex": 3,
+                "source": [
+                  {
+                    "previousNode": "Qualificacao BANT"
+                  }
+                ],
+                "executionStatus": "success",
+                "data": {
+                  "main": [
+                    [
+                      {
+                        "json": {
+                          "resposta": "Agendei uma conversa para amanha as 10h."
+                        },
+                        "pairedItem": {
+                          "item": 0
+                        }
+                      }
+                    ]
+                  ]
+                }
+              }
+            ]
+          },
+          "lastNodeExecuted": "Responder"
+        },
+        "executionData": {
+          "contextData": {},
+          "nodeExecutionStack": [],
+          "metadata": {},
+          "waitingExecution": {},
+          "waitingExecutionSource": {}
+        }
+      },
+      "workflowData": {
+        "id": "vXhLstVdSVQ4bDdI",
+        "name": "SDR Inbound",
+        "active": true,
+        "nodes": [
+          {
+            "id": "0c1f6a2e-1f0a-4a2b-8f7a-1f4d2c7a9b01",
+            "name": "Webhook",
+            "type": "n8n-nodes-base.webhook",
+            "typeVersion": 2,
+            "position": [-200, 0],
+            "parameters": {}
+          },
+          {
+            "id": "0c1f6a2e-1f0a-4a2b-8f7a-1f4d2c7a9b02",
+            "name": "Consulta CRM",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.2,
+            "position": [0, 0],
+            "parameters": {}
+          },
+          {
+            "id": "0c1f6a2e-1f0a-4a2b-8f7a-1f4d2c7a9b03",
+            "name": "Qualificacao BANT",
+            "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+            "typeVersion": 1,
+            "position": [200, 0],
+            "parameters": {}
+          },
+          {
+            "id": "0c1f6a2e-1f0a-4a2b-8f7a-1f4d2c7a9b04",
+            "name": "Responder",
+            "type": "n8n-nodes-base.respondToWebhook",
+            "typeVersion": 1,
+            "position": [400, 0],
+            "parameters": {}
+          }
+        ],
+        "connections": {}
+      }
+    },
+    {
+      "id": 10020,
+      "finished": false,
+      "mode": "trigger",
+      "retryOf": null,
+      "retrySuccessId": null,
+      "status": "error",
+      "startedAt": "2026-07-27T13:41:20.000Z",
+      "stoppedAt": "2026-07-27T13:41:21.980Z",
+      "workflowId": "vXhLstVdSVQ4bDdI",
+      "waitTill": null,
+      "customData": {},
+      "data": {
+        "startData": {},
+        "resultData": {
+          "runData": {
+            "Schedule Trigger": [
+              {
+                "startTime": 1785159680000,
+                "executionTime": 2,
+                "executionIndex": 0,
+                "source": [],
+                "executionStatus": "success",
+                "data": {
+                  "main": [
+                    [
+                      {
+                        "json": {
+                          "timestamp": "2026-07-27T13:41:20.000Z"
+                        }
+                      }
+                    ]
+                  ]
+                }
+              }
+            ],
+            "Consulta CRM": [
+              {
+                "startTime": 1785159680640,
+                "executionTime": 1310,
+                "executionIndex": 1,
+                "source": [
+                  {
+                    "previousNode": "Schedule Trigger"
+                  }
+                ],
+                "executionStatus": "error",
+                "error": {
+                  "name": "NodeApiError",
+                  "message": "Bad request - please check your parameters",
+                  "httpCode": "400"
+                },
+                "data": {
+                  "main": [[]]
+                }
+              }
+            ]
+          },
+          "lastNodeExecuted": "Consulta CRM",
+          "error": {
+            "level": "warning",
+            "tags": {},
+            "context": {},
+            "functionality": "regular",
+            "name": "NodeApiError",
+            "message": "Bad request - please check your parameters",
+            "description": "O CRM recusou a consulta do lead 41999990000",
+            "timestamp": 1785159681980,
+            "node": {
+              "id": "0c1f6a2e-1f0a-4a2b-8f7a-1f4d2c7a9b02",
+              "name": "Consulta CRM",
+              "type": "n8n-nodes-base.httpRequest",
+              "typeVersion": 4.2,
+              "position": [0, 0],
+              "parameters": {}
+            }
+          }
+        },
+        "executionData": {
+          "contextData": {},
+          "nodeExecutionStack": [],
+          "metadata": {},
+          "waitingExecution": {},
+          "waitingExecutionSource": {}
+        }
+      }
+    }
+  ],
+  "nextCursor": "MTAwMjA="
+}

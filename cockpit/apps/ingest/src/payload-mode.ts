@@ -1,4 +1,4 @@
-import { applyPayloadMode, maskEventColumns, type PayloadMode } from '@cockpit/core';
+import { type PayloadMode } from '@cockpit/core';
 
 /**
  * Modo de payload por tenant, aplicado no ingest (ARCHITECTURE.md secao 8).
@@ -8,7 +8,13 @@ import { applyPayloadMode, maskEventColumns, type PayloadMode } from '@cockpit/c
  * do BullMQ e quem sobe para o object storage e o worker. Se o mascaramento morasse la,
  * o dado pessoal cru ficaria em transito no Redis. Por isso ele acontece antes do
  * publish, e o dado cru nunca sai deste processo.
+ *
+ * A decisao em si (`applyModeToEvent`) mora em `packages/core`: ela vale para toda porta
+ * de entrada, e o connector de pull do n8n, que monta o evento dentro do worker, precisa
+ * aplicar exatamente a mesma regra antes de publicar na mesma fila. O que fica aqui e o
+ * cache do modo por tenant, que e especifico do orcamento de 100 ms do ingest.
  */
+export { applyModeToEvent } from '@cockpit/core';
 
 interface CacheEntry {
   readonly expiresAt: number;
@@ -88,50 +94,4 @@ export class PayloadModeCache {
 
 export function createPayloadModeCache(options: PayloadModeCacheOptions = {}): PayloadModeCache {
   return new PayloadModeCache(options);
-}
-
-/**
- * Aplica o modo ao evento canonico inteiro.
- *
- * Sao dois tratamentos diferentes, porque os campos tem destinos diferentes:
- *
- * 1. o bloco `payload` vai para object storage, e o modo decide entre nao persistir
- *    (`none`), persistir mascarado (`masked`) ou persistir como veio (`full`)
- * 2. `error.message`, `metadata`, `business`, `tags` e o nome e o `metadata` de cada
- *    passo viram coluna do Postgres no worker. Eles nao tem como deixar de existir sem
- *    esvaziar a telemetria, entao `none` e `masked` os mascaram e `full` os mantem crus
- *    (ver `maskEventColumns` em packages/core)
- *
- * O que continua intocado em qualquer modo: `event_id`, `type`, `ts`, `agent`, `run` e
- * `usage`. E telemetria estrutural que o worker precisa exata para precificar e
- * persistir, e nenhum desses campos carrega texto de conversa.
- */
-export function applyModeToEvent(event: unknown, mode: PayloadMode): unknown {
-  // `full` e passagem direta, sem nem copiar: o tenant pediu o evento como veio.
-  if (mode === 'full') {
-    return event;
-  }
-
-  if (typeof event !== 'object' || event === null || Array.isArray(event)) {
-    return event;
-  }
-
-  const record = maskEventColumns(event as Record<string, unknown>, mode);
-
-  // Evento sem payload atravessa como esta. Sem esta guarda, o modo `masked` criaria a
-  // chave `payload` com undefined em um evento que nunca a teve.
-  if (!('payload' in record)) {
-    return record;
-  }
-
-  const decision = applyPayloadMode(record['payload'], mode);
-
-  if (!decision.persist) {
-    // O bloco sai do job por completo: ausencia de chave e o unico jeito de o worker
-    // nao ter o que subir para o storage. Payload vazio pareceria dado perdido.
-    return Object.fromEntries(Object.entries(record).filter(([key]) => key !== 'payload'));
-  }
-
-  // A chave ja existe, entao o espalhamento preserva a posicao dela no objeto.
-  return { ...record, payload: decision.payload };
 }
