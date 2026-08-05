@@ -1,4 +1,4 @@
-import type { Money } from '@cockpit/core';
+import { sumMoney, type Money } from '@cockpit/core';
 import type { Sql, TransactionSql } from 'postgres';
 import { withUserSession, type TenantContext } from '../context';
 import { writeAuditLog } from './audit';
@@ -326,11 +326,11 @@ export async function listConsoleTenants(
       tenants: linhas.length,
       runs: linhas.reduce((total, linha) => total + linha.runs, 0),
       runsError: linhas.reduce((total, linha) => total + linha.runsError, 0),
-      costUsd: sumMoney(linhas.map((linha) => linha.costUsd)),
-      costBrl: sumMoney(linhas.map((linha) => linha.costBrl)),
+      costUsd: somarCusto(linhas.map((linha) => linha.costUsd)),
+      costBrl: somarCusto(linhas.map((linha) => linha.costBrl)),
       unpricedRuns: linhas.reduce((total, linha) => total + linha.unpricedRuns, 0),
-      monthCostUsd: sumMoney(linhas.map((linha) => linha.monthCostUsd)),
-      monthCostBrl: sumMoney(linhas.map((linha) => linha.monthCostBrl)),
+      monthCostUsd: somarCusto(linhas.map((linha) => linha.monthCostUsd)),
+      monthCostBrl: somarCusto(linhas.map((linha) => linha.monthCostBrl)),
     },
   };
 }
@@ -342,39 +342,18 @@ function indexBy<T extends { readonly tenant_id: string }>(
   return new Map(rows.map((row) => [row[field], row]));
 }
 
-const MONEY_SCALE = 6;
-
 /**
  * Soma preservando a diferenca entre nulo e zero.
  *
- * Nenhuma linha com valor devolve null, que e "nada precificado". A soma corre em
- * inteiro de micro unidades, na mesma escala de `numeric(14,6)`: somar como numero
- * perderia precisao.
+ * Lista sem nenhum valor devolve null, que e "nada precificado", e nao zero. A
+ * aritmetica em si e a de `packages/core/src/money.ts`, que corre em decimal exato: o
+ * total de custo de todos os clientes nao pode passar por ponto flutuante em ponto
+ * nenhum do caminho (CLAUDE.md secao 7).
  */
-function sumMoney(values: readonly (Money | null)[]): Money | null {
+function somarCusto(values: readonly (Money | null)[]): Money | null {
   const presentes = values.filter((value): value is Money => value !== null);
 
-  if (presentes.length === 0) {
-    return null;
-  }
-
-  const micros = presentes.reduce((total, value) => total + toMicros(value), 0n);
-  const negativo = micros < 0n;
-  const abs = negativo ? -micros : micros;
-  const divisor = 10n ** BigInt(MONEY_SCALE);
-
-  return `${negativo ? '-' : ''}${(abs / divisor).toString()}.${(abs % divisor).toString().padStart(MONEY_SCALE, '0')}`;
-}
-
-function toMicros(value: string): bigint {
-  const negativo = value.startsWith('-');
-  const semSinal = negativo ? value.slice(1) : value;
-  const [inteiro = '0', fracao = ''] = semSinal.split('.');
-  const preenchida = fracao.padEnd(MONEY_SCALE, '0').slice(0, MONEY_SCALE);
-  const micros =
-    BigInt(inteiro) * 10n ** BigInt(MONEY_SCALE) + BigInt(preenchida === '' ? '0' : preenchida);
-
-  return negativo ? -micros : micros;
+  return presentes.length === 0 ? null : sumMoney(presentes);
 }
 
 export interface ProvisionTenantInput {
