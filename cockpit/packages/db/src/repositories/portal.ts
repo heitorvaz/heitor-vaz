@@ -163,7 +163,12 @@ export async function getOverview(
   tx: TransactionSql,
   context: TenantContext,
   period: PeriodInput,
+  options: { readonly agentId?: string | null } = {},
 ): Promise<OverviewData> {
+  // Recorte opcional por agente. Ele existe para a tela de Custos poder filtrar sem
+  // duplicar esta agregacao: sem o filtro o comportamento e exatamente o de antes.
+  const agentId = options.agentId ?? null;
+
   const [byDay, byAgent, unpriced, visible] = await Promise.all([
     tx<RawDailyRow[]>`
       SELECT
@@ -179,6 +184,7 @@ export async function getOverview(
       WHERE tenant_id = ${context.tenantId}
         AND day >= (${period.from}::timestamptz AT TIME ZONE 'UTC')::date
         AND day <  (${period.to}::timestamptz AT TIME ZONE 'UTC')::date
+        ${agentId === null ? tx`` : tx`AND agent_id = ${agentId}`}
       GROUP BY day
       ORDER BY day
     `,
@@ -200,9 +206,10 @@ export async function getOverview(
       WHERE m.tenant_id = ${context.tenantId}
         AND m.day >= (${period.from}::timestamptz AT TIME ZONE 'UTC')::date
         AND m.day <  (${period.to}::timestamptz AT TIME ZONE 'UTC')::date
+        ${agentId === null ? tx`` : tx`AND m.agent_id = ${agentId}`}
       GROUP BY m.agent_id, a.key, a.name
     `,
-    loadUnpricedRuns(tx, context, period),
+    loadUnpricedRuns(tx, context, period, agentId ?? undefined),
     tx<{ total: string }[]>`
       SELECT count(*)::text AS total
       FROM agents

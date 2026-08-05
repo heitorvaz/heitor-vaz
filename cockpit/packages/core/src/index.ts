@@ -17,3 +17,5 @@ export * from './pricing/types';
 export { resolveFxRate, resolveModelPricing, toIsoDate } from './pricing/catalog';
 export { createPricingEngine } from './pricing/price';
 export type { PricingEngine } from './pricing/price';
+export { normalizePerTokenRate } from './pricing/rate';
+export type { PerTokenRate } from './pricing/rate';

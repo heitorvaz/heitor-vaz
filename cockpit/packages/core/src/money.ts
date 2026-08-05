@@ -54,6 +54,29 @@ export function toFxRate(value: Decimal | string | number): string {
   return new Decimal(value).toFixed(FX_SCALE, Decimal.ROUND_HALF_UP);
 }
 
+/**
+ * Compara dois valores monetarios em decimal exato.
+ *
+ * Devolve negativo quando `a` e menor, positivo quando e maior, zero quando sao iguais.
+ * Existe para que ordenacao de custo nunca passe por `Number`: dois valores que so
+ * diferem na sexta casa comparados como ponto flutuante podem empatar, e a linha de
+ * maior custo do relatorio apareceria fora de ordem sem ninguem perceber.
+ */
+export function compareMoney(a: Money, b: Money): number {
+  return new Decimal(a).comparedTo(new Decimal(b));
+}
+
+/**
+ * Converte um preco por token para preco por milhao de tokens.
+ *
+ * A fonte externa de precos publica tarifa por token, e o catalogo guarda por milhao
+ * (`input_per_1m`). A multiplicacao corre em decimal exato de proposito: o valor chega
+ * como numero JSON, e `0.00000015 * 1e6` em ponto flutuante devolve 0.15000000000000002.
+ */
+export function pricePerMillionFromPerToken(pricePerToken: number | string): Money {
+  return toMoney(new Decimal(pricePerToken).times(TOKENS_PER_PRICING_UNIT));
+}
+
 /** Verifica se a string e um decimal valido e finito, para validacao de entrada. */
 export function isMoney(value: string): boolean {
   try {

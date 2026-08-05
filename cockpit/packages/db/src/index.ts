@@ -74,6 +74,7 @@ export {
   touchIngestKey,
   upsertAgents,
   withServiceRole,
+  withServiceRoleTransaction,
 } from './repositories/ingest';
 export type {
   DiscoveredAgent,
@@ -86,6 +87,32 @@ export {
   PAYLOAD_MODE_SETTING,
   findTenantPayloadMode,
 } from './repositories/tenants';
+export {
+  COST_COMPARISON_MONTHS,
+  MAX_COST_COMPARISON_MONTHS,
+  comparisonStart,
+  getCostBreakdown,
+} from './repositories/costs';
+export type {
+  CostAgentRow,
+  CostBreakdown,
+  CostBreakdownInput,
+  CostModelRow,
+  CostMonthRow,
+  CostProviderRow,
+} from './repositories/costs';
+export {
+  findOpenModelPrice,
+  syncModelPrice,
+  writeModelPriceVersion,
+} from './repositories/pricing-catalog';
+export type {
+  ModelPriceActor,
+  ModelPriceOrigin,
+  ModelPriceSyncOutcome,
+  ModelPriceVersionInput,
+  ModelPriceVersionRow,
+} from './repositories/pricing-catalog';
 export {
   RUN_LOOKUP_WINDOW_DAYS,
   getAgentDetail,

@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { costForTokens, isMoney, multiplyMoney, sumMoney, toFxRate, toMoney } from './money';
+import {
+  compareMoney,
+  costForTokens,
+  isMoney,
+  multiplyMoney,
+  pricePerMillionFromPerToken,
+  sumMoney,
+  toFxRate,
+  toMoney,
+} from './money';
 
 describe('costForTokens', () => {
   const cases: ReadonlyArray<{
@@ -66,5 +75,24 @@ describe('isMoney', () => {
     ['Infinity', false],
   ])('%s -> %s', (value, esperado) => {
     expect(isMoney(value)).toBe(esperado);
+  });
+});
+
+describe('compareMoney', () => {
+  it('ordena em decimal exato, inclusive na ultima casa da escala', () => {
+    // Em ponto flutuante estes dois podem empatar, e a linha de maior custo do relatorio
+    // apareceria fora de ordem sem ninguem perceber.
+    expect(compareMoney('0.000002', '0.000001')).toBeGreaterThan(0);
+    expect(compareMoney('0.000001', '0.000002')).toBeLessThan(0);
+    expect(compareMoney('1.000000', '1.0')).toBe(0);
+    expect(compareMoney('-1.000000', '0.000000')).toBeLessThan(0);
+  });
+});
+
+describe('pricePerMillionFromPerToken', () => {
+  it('multiplica por um milhao sem passar por ponto flutuante', () => {
+    expect(pricePerMillionFromPerToken(0.00000015)).toBe('0.150000');
+    expect(pricePerMillionFromPerToken('0.00003')).toBe('30.000000');
+    expect(pricePerMillionFromPerToken(0)).toBe('0.000000');
   });
 });
