@@ -300,7 +300,7 @@ interface ExistingSpanRow {
  * restricao unica de tabela particionada. A unica existe (`spans_source_identity_key`) e
  * carrega `started_at`, mas ele nao e estavel: passo sem instante proprio herda o do run,
  * e o `started_at` do run e o do primeiro evento conhecido, nao o deste. Um `run.started`
- * com instante anterior chegando entre duas passadas do mesmo evento muda a herança, o
+ * com instante anterior chegando entre duas passadas do mesmo evento muda a heranca, o
  * `ON CONFLICT` nao encontra a linha antiga e a waterfall duplica, que e exatamente o que
  * o upsert existe para evitar. Procurar pela identidade sem prender o `started_at`, e
  * mover a linha quando ele mudou, cobre os dois casos. O `UPDATE` atravessa particao
